@@ -109,6 +109,13 @@ def test_scan_covers_ttce_modules() -> None:
     assert {f"app.engines.ttce.{name}" for name in ("rules", "inputs", "timeline", "cost", "quotes", "estimate")} <= set(graph)
 
 
+def test_scan_covers_recovery_modules() -> None:
+    graph = scan(APP_DIR)
+    assert {f"app.recovery.{name}" for name in ("inputs", "candidates", "evaluate", "ranking", "planner")} <= set(graph)
+    # The Planner calls the Stock-out Clock as a pure library (contracts §6.2).
+    assert "app.engines.stockout.clock" in graph["app.recovery.evaluate"]
+
+
 def test_import_rules_hold() -> None:
     assert violations(scan(APP_DIR)) == []
 

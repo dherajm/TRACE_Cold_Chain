@@ -1,4 +1,4 @@
-"""Builds TTCE kernel inputs for TF-1 (spec §11.2) from tests/fixtures/tf1_network.json.
+"""Builds TTCE and Planner kernel inputs for TF-1 (spec §11.2) from tests/fixtures/tf1_network.json.
 
 Network values carry basis `simulated`. Variants are built from V1 with
 `dataclasses.replace`, so only the edited inputs differ.
@@ -23,6 +23,8 @@ from app.engines.ttce.inputs import (
     _WeatherDelay,
 )
 from app.models.common import Basis, ChargeBasis, CostCategory, DisruptionKind, LegMode, ModeClass
+from app.recovery.inputs import _PlannerRequest, _SupplyOption
+from app.recovery.planner import _plan_candidates, _PlannerResult
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "tf1_network.json"
 
@@ -116,3 +118,35 @@ def estimates(request: _TtceRequest) -> dict[str, _Estimate]:
 
 def run(request: _TtceRequest) -> _TtceResult:
     return _run_kernel(request)
+
+
+def plan(
+    request: _TtceRequest, supply_options: tuple[_SupplyOption, ...] = (), new_arrival_day: int | None = None
+) -> _PlannerResult:
+    """TTCE, then the Planner, with TF-1 destination inventory (opening 6,000, demand 500, safety stock 1,000).
+
+    The current plan's arrival is the TTCE estimate for the current plan, or a
+    direct `new_arrival_day` when the plan has no route profile (FR-TRN-03, V14).
+    """
+    ttce = run(request)
+    if new_arrival_day is not None:
+        baseline, reason = new_arrival_day, None
+    else:
+        current = next(e for e in ttce.alternatives if e.is_current_plan)
+        baseline, reason = current.arrival_day, current.status_reason
+    return _plan_candidates(
+        _PlannerRequest(
+            baseline_arrival_day=baseline,
+            baseline_arrival_unknown_reason=None if baseline is not None else reason,
+            opening_inventory=6000,
+            daily_demand=500,
+            safety_stock=1000,
+            scheduled_receipts=(),
+            transport_estimates=ttce.alternatives,
+            supply_options=supply_options,
+        )
+    )
+
+
+def ranks(result: _PlannerResult) -> dict[str, int | None]:
+    return {c.evaluation.candidate_id: c.rank for c in result.candidates}

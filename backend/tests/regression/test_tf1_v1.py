@@ -1,15 +1,15 @@
-"""TF-1 baseline variant V1: Stock-out Clock and TTCE parts (CLAUDE.md §9.3; spec §11.2; AC-26, AC-27).
+"""TF-1 baseline variant V1: Stock-out Clock, TTCE, and Recovery Planner parts (CLAUDE.md §9.3; spec §11.2; AC-26 to AC-28).
 
 The Clock check gives the current plan's arrival day (A = 38) directly; the
-TTCE checks below compute it. Unmet demand, ranking, and compliance are added
-with M4 and M5.
+TTCE checks below compute it. Compliance and the recommendation (ALT-AIR) are
+added with M5 and the orchestrator.
 """
 
 import pytest
 
 from app.engines.stockout.clock import _ClockResult, _run_kernel
 from app.models.common import Basis, EstimateStatus, ModeClass
-from tests.regression.tf1_network import estimates, run, tf1_v1_request
+from tests.regression.tf1_network import estimates, plan, run, tf1_v1_request
 
 
 def test_baseline_impact_for_current_plan() -> None:
@@ -94,3 +94,40 @@ def test_ac28_road_unavailable_and_versions_recorded() -> None:
     ]
     assert [e.profile_id for e in result.alternatives] == ["ALT-AIR", "ALT-CAPE", "ALT-RAIL", "ALT-SEAAIR", "ALT-SUEZ"]
     assert (result.ttce_time_version, result.ttce_cost_version) == ("ttce-time-v1", "ttce-cost-v1")
+
+
+# --- Recovery Planner (AC-28 ranking part) --------------------------------------------
+
+V1_PLAN = {  # candidate: (prevents, maintains, breach day, stock-out day, unmet, rank)
+    "ALT-AIR": (True, True, None, None, 0, 1),
+    "ALT-SEAAIR": (False, False, 11, 13, 3000, 2),
+    "ALT-RAIL": (False, False, 11, 13, 5500, 3),
+    "ALT-CAPE": (False, False, 11, 13, 12000, 4),
+    "ALT-SUEZ": (False, False, 11, 13, 12500, 5),
+}
+
+
+def test_ac28_candidate_evaluations_and_ranks() -> None:
+    result = plan(tf1_v1_request())
+    assert result.status == "candidates_present"
+    assert {
+        c.evaluation.candidate_id: (
+            c.evaluation.prevents_stockout,
+            c.evaluation.maintains_safety_stock,
+            c.evaluation.resulting_breach_day,
+            c.evaluation.resulting_stockout_day,
+            c.evaluation.resulting_total_unmet_demand,
+            c.rank,
+        )
+        for c in result.candidates
+    } == V1_PLAN
+
+
+def test_ac28_ranking_keys_and_current_plan() -> None:
+    result = plan(tf1_v1_request())
+    candidates = {c.evaluation.candidate_id: c for c in result.candidates}
+    air = candidates["ALT-AIR"].ranking_keys
+    assert air is not None
+    assert (air.k3_total_unmet, air.k4_arrival_day, air.k5_cost) == (0, 5, 1367500)
+    assert candidates["ALT-SUEZ"].evaluation.is_current_plan is True
+    assert result.cost_comparability.comparable is True and result.cost_comparability.currencies == ("EUR",)

@@ -1,8 +1,9 @@
-"""TF-1 variants V2 to V14: TTCE parts only (spec §11.2; CLAUDE.md §9.3; AC-29 to AC-37, AC-46 to AC-48).
+"""TF-1 variants V2 to V14: TTCE and Recovery Planner parts (spec §11.2; CLAUDE.md §9.3; AC-29 to AC-37, AC-46 to AC-48).
 
 Each variant edits V1 and checks transit, arrival, cost, status, and notes,
-and that alternatives the edit should not touch are unchanged. Unmet demand,
-ranks, recommendations, and compliance results belong to M4 and M5.
+and that alternatives the edit should not touch are unchanged; then unmet
+demand and ranks. Recommendations and compliance results belong to M5 and the
+orchestrator.
 
 Not covered here:
 - V6 and V7 change ambient ranges and product excursions, which affect
@@ -18,9 +19,10 @@ from dataclasses import replace
 import pytest
 
 from app.engines.ttce.estimate import _Estimate
-from app.engines.ttce.inputs import UNKNOWN, _Disruption, _Quote, _WeatherCondition
-from app.models.common import Basis, DisruptionKind, EstimateStatus, ModeClass
-from tests.regression.tf1_network import estimates, red_sea_closure, run, tf1_v1_request
+from app.engines.ttce.inputs import UNKNOWN, _Disruption, _Quote, _TtceRequest, _WeatherCondition
+from app.models.common import Basis, DisruptionKind, EstimateStatus, ModeClass, OptionType
+from app.recovery.inputs import _SupplyOption
+from tests.regression.tf1_network import estimates, plan, ranks, red_sea_closure, run, tf1_v1_request
 
 ALL = ("ALT-AIR", "ALT-CAPE", "ALT-RAIL", "ALT-SEAAIR", "ALT-SUEZ")
 
@@ -143,3 +145,77 @@ def test_v14_destination_without_route_profiles_makes_every_mode_unavailable() -
     assert result.alternatives == ()
     assert [u.mode_class for u in result.unavailable_modes] == list(ModeClass)
     assert all("DEST-2" in u.reason for u in result.unavailable_modes)
+
+
+# --- Recovery Planner ranks ------------------------------------------------------------
+
+
+def _variant(name: str) -> _TtceRequest:
+    v1 = tf1_v1_request()
+    edits = {
+        "V1": {},
+        "V2": {"disruptions": (red_sea_closure(10),)},
+        "V3": {"disruptions": (red_sea_closure(30),)},
+        "V4": {"disruptions": (red_sea_closure(UNKNOWN),)},
+        "V5": {"weather_conditions": (_WeatherCondition("AIRPORT-O", 1, 2, "severe_storm"),)},
+        "V8": {"disruptions": v1.disruptions + (
+            _Disruption("DIS-PORT-D-CAP", DisruptionKind.CAPACITY_RESTRICTION, "PORT-D", 30, 10, capacity_pct=50),)},
+        "V9": {"weather_conditions": (_WeatherCondition("SEG-EURASIA-RAIL", 1, 30, "severe_storm"),)},
+        "V10": {"disruptions": ()},
+        "V11": {"quotes": (_Quote("Q-RAIL", "ALT-RAIL", (1, 30), 580000, "EUR", Basis.USER_PROVIDED, quoted_transit_hours=504),)},
+        "V12": {"mode_selection": (ModeClass.OCEAN, ModeClass.ROAD, ModeClass.RAIL, ModeClass.MULTIMODAL)},
+        "V13": {"current_plan_profile_id": "ALT-CAPE"},
+    }[name]
+    return replace(v1, **edits)
+
+
+@pytest.mark.parametrize(
+    ("variant", "expected"),
+    [
+        ("V1", {"ALT-AIR": 1, "ALT-SEAAIR": 2, "ALT-RAIL": 3, "ALT-CAPE": 4, "ALT-SUEZ": 5}),
+        ("V2", {"ALT-AIR": 1, "ALT-SEAAIR": 2, "ALT-RAIL": 3, "ALT-SUEZ": 4, "ALT-CAPE": 5}),
+        ("V3", {"ALT-AIR": 1, "ALT-SEAAIR": 2, "ALT-RAIL": 3, "ALT-CAPE": 4, "ALT-SUEZ": 5}),
+        ("V4", {"ALT-AIR": 1, "ALT-SEAAIR": 2, "ALT-RAIL": 3, "ALT-CAPE": 4, "ALT-SUEZ": None}),
+        ("V5", {"ALT-AIR": 1, "ALT-SEAAIR": 2, "ALT-RAIL": 3, "ALT-CAPE": 4, "ALT-SUEZ": 5}),
+        ("V8", {"ALT-AIR": 1, "ALT-SEAAIR": 2, "ALT-RAIL": 3, "ALT-CAPE": 4, "ALT-SUEZ": 5}),
+        ("V9", {"ALT-AIR": 1, "ALT-SEAAIR": 2, "ALT-RAIL": 3, "ALT-CAPE": 4, "ALT-SUEZ": 5}),
+        ("V10", {"ALT-AIR": 1, "ALT-SEAAIR": 2, "ALT-RAIL": 3, "ALT-SUEZ": 4, "ALT-CAPE": 5}),
+        ("V11", {"ALT-AIR": 1, "ALT-SEAAIR": 2, "ALT-RAIL": 3, "ALT-CAPE": 4, "ALT-SUEZ": 5}),
+        ("V12", {"ALT-AIR": None, "ALT-SEAAIR": 1, "ALT-RAIL": 2, "ALT-CAPE": 3, "ALT-SUEZ": 4}),
+        ("V13", {"ALT-AIR": 1, "ALT-SEAAIR": 2, "ALT-RAIL": 3, "ALT-CAPE": 4, "ALT-SUEZ": 5}),
+    ],
+)
+def test_variant_ranks(variant: str, expected: dict[str, int | None]) -> None:
+    assert ranks(plan(_variant(variant))) == expected
+
+
+@pytest.mark.parametrize(
+    ("variant", "candidate", "unmet"),
+    [("V2", "ALT-SUEZ", 10500), ("V3", "ALT-SUEZ", 20500), ("V8", "ALT-CAPE", 13500), ("V8", "ALT-SUEZ", 14000),
+     ("V10", "ALT-SUEZ", 7000), ("V11", "ALT-RAIL", 4500)],
+)
+def test_variant_unmet_demand(variant: str, candidate: str, unmet: int) -> None:
+    candidates = {c.evaluation.candidate_id: c.evaluation for c in plan(_variant(variant)).candidates}
+    assert candidates[candidate].resulting_total_unmet_demand == unmet
+
+
+def test_v4_suez_has_no_arrival_or_unmet_value() -> None:
+    suez = next(c for c in plan(_variant("V4")).candidates if c.evaluation.candidate_id == "ALT-SUEZ")
+    assert (suez.rank, suez.evaluation.arrival_day, suez.evaluation.resulting_total_unmet_demand) == (None, None, None)
+    assert "SEG-RED-SEA" in (suez.evaluation.not_ranked_reason or "")
+    assert suez.evaluation.cost == 450000
+
+
+def test_ec_rec_06_v4_supply_options_are_not_evaluable() -> None:
+    option = _SupplyOption("OPT-1", OptionType.STOCK_TRANSFER, 5000, 3, UNKNOWN, Basis.USER_PROVIDED)
+    result = plan(_variant("V4"), supply_options=(option,))
+    opt = next(c for c in result.candidates if c.evaluation.candidate_id == "OPT-1")
+    assert (opt.rank, opt.evaluation.evaluable) == (None, False)
+    assert "current plan's arrival is unknown" in (opt.evaluation.not_ranked_reason or "")
+    assert ranks(result)["ALT-AIR"] == 1
+
+
+def test_v14_no_route_profiles_gives_no_candidates() -> None:
+    request = replace(tf1_v1_request(), destination_node="DEST-2", route_profiles=(), current_plan_profile_id=None)
+    result = plan(request, new_arrival_day=30)
+    assert (result.status, result.candidates) == ("no_candidates", ())
