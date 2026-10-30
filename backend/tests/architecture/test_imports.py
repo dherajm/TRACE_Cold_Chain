@@ -1,0 +1,136 @@
+"""Import rules (architecture §5.2, ADR-27; Technical Design §5.4).
+
+Rules apply to every module that exists under app/. Packages that later
+milestones create are checked automatically once they appear.
+"""
+
+import ast
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parents[2] / "app"
+
+DOMAIN_PACKAGES = (
+    "app.interpreter", "app.evidence", "app.router", "app.analyzers", "app.recovery",
+    "app.compliance", "app.workspace", "app.dossier", "app.traces", "app.engines",
+)
+FORBIDDEN_IN_DOMAIN = ("app.orchestrator", "app.adapters", "app.llm", "app.api", "fastapi", "sqlite3")
+ORCHESTRATOR_ONLY = ("app.orchestrator.persistence", "app.adapters", "app.llm")
+
+
+def _within(module: str, package: str) -> bool:
+    return module == package or module.startswith(package + ".")
+
+
+def _is_stdlib(module: str) -> bool:
+    return module.split(".")[0] in sys.stdlib_module_names
+
+
+def _module_name(path: Path, app_dir: Path) -> str:
+    parts = ("app",) + path.relative_to(app_dir).with_suffix("").parts
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+
+def _imports(path: Path, module: str) -> Iterator[str]:
+    package = module if path.name == "__init__.py" else module.rpartition(".")[0]
+    for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
+        if isinstance(node, ast.Import):
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                parts = package.split(".")
+                base = ".".join(parts[: len(parts) - (node.level - 1)])
+                target = f"{base}.{node.module}" if node.module else base
+            else:
+                target = node.module or ""
+            yield target
+            # `from pkg import name` may import a submodule.
+            yield from (f"{target}.{alias.name}" for alias in node.names if alias.name != "*")
+
+
+def scan(app_dir: Path) -> dict[str, set[str]]:
+    """Map each module under app_dir to the modules it imports."""
+    return {
+        _module_name(path, app_dir): set(_imports(path, _module_name(path, app_dir)))
+        for path in sorted(app_dir.rglob("*.py"))
+    }
+
+
+def violations(graph: dict[str, set[str]]) -> list[str]:
+    found = []
+    for module, imported in sorted(graph.items()):
+        for target in sorted(imported):
+            if _within(module, "app.models") and not (
+                _is_stdlib(target) or _within(target, "pydantic") or _within(target, "app.models")
+            ):
+                found.append(f"{module} -> {target}: models import only the standard library, pydantic, and models")
+            if _within(module, "app.engines") and not (_is_stdlib(target) or _within(target, "app.models")):
+                found.append(f"{module} -> {target}: engines import only models and the standard library")
+            if any(_within(module, p) for p in DOMAIN_PACKAGES) and any(_within(target, f) for f in FORBIDDEN_IN_DOMAIN):
+                found.append(f"{module} -> {target}: domain packages must not import infrastructure")
+            for restricted in ORCHESTRATOR_ONLY:
+                if (
+                    _within(target, restricted)
+                    and not _within(module, "app.orchestrator")
+                    and not _within(module, restricted)
+                ):
+                    found.append(f"{module} -> {target}: only the orchestrator imports {restricted}")
+    return found
+
+
+def test_scan_covers_m1_modules() -> None:
+    graph = scan(APP_DIR)
+    assert {"app.config", "app.models.common", "app.models.provenance",
+            "app.models.versions", "app.models.errors"} <= set(graph)
+    assert "app.models.common" in graph["app.models.provenance"]
+
+
+def test_import_rules_hold() -> None:
+    assert violations(scan(APP_DIR)) == []
+
+
+def test_models_do_not_import_config() -> None:
+    graph = scan(APP_DIR)
+    for module, imported in graph.items():
+        if _within(module, "app.models"):
+            assert not any(_within(t, "app.config") for t in imported), module
+
+
+def test_checker_detects_violations(tmp_path: Path) -> None:
+    app_dir = tmp_path / "app"
+    files = {
+        "__init__.py": "",
+        "models/__init__.py": "",
+        "models/bad.py": "import app.config\nimport requests\n",
+        "engines/__init__.py": "",
+        "engines/ttce/__init__.py": "",
+        "engines/ttce/timeline.py": "from ...models import common\nimport fastapi\n",
+        "recovery/__init__.py": "",
+        "recovery/rank.py": "from app.orchestrator import service\nimport sqlite3\n",
+        "auth/__init__.py": "",
+        "auth/users.py": "from app.llm.client import LlmClient\n",
+        "orchestrator/__init__.py": "",
+        "orchestrator/service.py": "from app.adapters.simulated import SimulatedDataAdapter\nfrom .persistence import db\n",
+        "adapters/__init__.py": "",
+        "adapters/simulated.py": "from .base import DataAdapter\n",
+    }
+    for name, source in files.items():
+        (app_dir / name).parent.mkdir(parents=True, exist_ok=True)
+        (app_dir / name).write_text(source)
+
+    found = violations(scan(app_dir))
+
+    def hits(prefix: str) -> list[str]:
+        return [v for v in found if v.startswith(prefix)]
+
+    assert any("app.config" in v for v in hits("app.models.bad"))
+    assert any("requests" in v for v in hits("app.models.bad"))
+    # The relative import of models is allowed; only fastapi is flagged.
+    assert hits("app.engines.ttce.timeline")
+    assert all(" -> fastapi:" in v for v in hits("app.engines.ttce.timeline"))
+    assert any("app.orchestrator" in v for v in hits("app.recovery.rank"))
+    assert any("sqlite3" in v for v in hits("app.recovery.rank"))
+    assert any("app.llm" in v for v in hits("app.auth.users"))
+    assert hits("app.orchestrator.service") == []
+    assert hits("app.adapters.simulated") == []

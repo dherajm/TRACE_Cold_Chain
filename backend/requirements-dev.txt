@@ -1,0 +1,3 @@
+# Test-only dependencies (Technical Design §2.2). Install together with requirements.txt.
+# httpx is added with the FastAPI TestClient tests (M10).
+pytest==9.2.0
