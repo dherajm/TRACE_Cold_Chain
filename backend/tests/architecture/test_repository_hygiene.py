@@ -8,6 +8,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from app.config import ENV_VAR_NAMES
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -49,6 +51,32 @@ def test_dotenv_is_git_ignored() -> None:
 
 def test_env_example_is_not_ignored() -> None:
     assert _git("check-ignore", "-q", ".env.example").returncode == 1
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".env.local",
+        "frontend/.env.local",
+        ".venv/bin/python",
+        "frontend/node_modules/react/index.js",
+        "trace.sqlite3",
+        "backend/trace.sqlite3",
+        "backend/app/__pycache__/config.cpython-311.pyc",
+        ".pytest_cache/README.md",
+        "frontend/dist/index.html",
+    ],
+)
+def test_local_and_generated_files_are_ignored(path: str) -> None:
+    assert _git("check-ignore", "-q", path).returncode == 0
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["frontend/package-lock.json", "frontend/src/lib/format.ts", "frontend/src/App.tsx", "backend/app/main.py"],
+)
+def test_source_and_lock_files_are_not_ignored(path: str) -> None:
+    assert _git("check-ignore", "-q", path).returncode == 1
 
 
 def test_no_dotenv_file_is_tracked() -> None:

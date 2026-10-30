@@ -223,3 +223,8 @@ __marimo__/
 *.sqlite3
 node_modules/
 .DS_Store
+# Local environment variants (Vite also reads .env.local, .env.development, ...); only the example is tracked
+.env.*
+!.env.example
+# The Python template's lib/ rule above would hide frontend/src/lib/ (Technical Design §10.1)
+!frontend/src/lib/
