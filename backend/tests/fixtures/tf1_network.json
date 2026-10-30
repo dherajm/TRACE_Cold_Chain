@@ -1,0 +1,172 @@
+{
+  "description": "TF-1 transport fixture, baseline variant V1 (spec §11.2; CLAUDE.md §9.3). All values simulated; EUR amounts in cents. The spec does not name the segments of the road and air legs, carrier IDs, cost-item codes, charge bases, categories, the leg each cost item belongs to, or the TCU of the first SEAAIR leg. Those are fixture choices that leave every golden value unchanged: 'road 60,000' is split 2 x 30,000 as for ALT-AIR, and the first SEAAIR leg uses TCU-REEFER-2, which its 360 h usage implies.",
+  "ready_day": 1,
+  "current_node": "ORIGIN",
+  "destination_node": "DEST",
+  "current_plan_profile_id": "ALT-SUEZ",
+  "shipment": {
+    "quantity": 5000,
+    "packaging_profile": {"units_per_pallet": 500, "gross_kg_per_pallet": 250, "pallets_per_container": 20}
+  },
+  "disruptions": [
+    {"disruption_id": "DIS-RED-SEA", "kind": "closure", "element_id": "SEG-RED-SEA", "start_day": 1, "duration_days": 14}
+  ],
+  "nodes": [
+    {"element_id": "ORIGIN"},
+    {"element_id": "DEST"},
+    {"element_id": "AIRPORT-O", "weather_delay_table": [{"mode": "air", "condition_code": "severe_storm", "added_hours": 48}]},
+    {"element_id": "AIRPORT-D"},
+    {"element_id": "PORT-O"},
+    {
+      "element_id": "PORT-D",
+      "capacity_delay_table": [
+        {"min_pct": 100, "added_hours": 0},
+        {"min_pct": 75, "added_hours": 24},
+        {"min_pct": 50, "added_hours": 72},
+        {"min_pct": 25, "added_hours": 168},
+        {"min_pct": 0, "added_hours": "not_estimable"}
+      ]
+    },
+    {"element_id": "RAIL-O"},
+    {"element_id": "RAIL-D"},
+    {"element_id": "HUB-PORT"},
+    {"element_id": "HUB-AIRPORT"}
+  ],
+  "segments": [
+    {"element_id": "SEG-ROAD-ORIGIN-AIRPORT-O"},
+    {"element_id": "SEG-AIR-AIRPORT-O-AIRPORT-D"},
+    {"element_id": "SEG-ROAD-AIRPORT-D-DEST"},
+    {"element_id": "SEG-ROAD-ORIGIN-PORT-O"},
+    {"element_id": "SEG-RED-SEA"},
+    {"element_id": "SEG-CAPE"},
+    {"element_id": "SEG-ROAD-PORT-D-DEST"},
+    {"element_id": "SEG-ROAD-ORIGIN-RAIL-O"},
+    {"element_id": "SEG-EURASIA-RAIL", "weather_delay_table": []},
+    {"element_id": "SEG-ROAD-RAIL-D-DEST"},
+    {"element_id": "SEG-ARABIAN-SEA"},
+    {"element_id": "SEG-ROAD-HUB-PORT-HUB-AIRPORT"},
+    {"element_id": "SEG-AIR-HUB-AIRPORT-AIRPORT-D"}
+  ],
+  "route_profiles": [
+    {
+      "profile_id": "ALT-AIR", "mode_class": "air", "currency": "EUR", "change_fee": 20000,
+      "legs": [
+        {"from_node": "ORIGIN", "to_node": "AIRPORT-O", "segment_id": "SEG-ROAD-ORIGIN-AIRPORT-O", "mode": "road",
+         "travel_hours": 12, "arrival_handling_hours": 24, "tcu_id": "TCU-AIR-P1", "carrier_id": "CAR-ROAD",
+         "cost_items": [
+           {"code": "road_pre_carriage", "category": "pre_and_on_carriage", "charge_basis": "per_shipment", "rate": 30000}
+         ]},
+        {"from_node": "AIRPORT-O", "to_node": "AIRPORT-D", "segment_id": "SEG-AIR-AIRPORT-O-AIRPORT-D", "mode": "air",
+         "travel_hours": 18, "arrival_handling_hours": 24, "tcu_id": "TCU-AIR-P1", "carrier_id": "CAR-AIR",
+         "cost_items": [
+           {"code": "air_freight", "category": "freight", "charge_basis": "per_kg", "rate": 420},
+           {"code": "fuel_surcharge", "category": "surcharge", "charge_basis": "pct_of", "rate": 1500, "pct_of_codes": ["air_freight"]},
+           {"code": "cold_chain_handling", "category": "temperature_control", "charge_basis": "per_shipment", "rate": 80000}
+         ]},
+        {"from_node": "AIRPORT-D", "to_node": "DEST", "segment_id": "SEG-ROAD-AIRPORT-D-DEST", "mode": "road",
+         "travel_hours": 12, "arrival_handling_hours": 0, "tcu_id": "TCU-AIR-P1", "carrier_id": "CAR-ROAD",
+         "cost_items": [
+           {"code": "road_on_carriage", "category": "pre_and_on_carriage", "charge_basis": "per_shipment", "rate": 30000}
+         ]}
+      ]
+    },
+    {
+      "profile_id": "ALT-SUEZ", "mode_class": "ocean", "currency": "EUR", "change_fee": 20000,
+      "legs": [
+        {"from_node": "ORIGIN", "to_node": "PORT-O", "segment_id": "SEG-ROAD-ORIGIN-PORT-O", "mode": "road",
+         "travel_hours": 24, "arrival_handling_hours": 48, "tcu_id": "TCU-REEFER-1", "carrier_id": "CAR-ROAD",
+         "cost_items": [
+           {"code": "road_pre_carriage", "category": "pre_and_on_carriage", "charge_basis": "per_shipment", "rate": 30000}
+         ]},
+        {"from_node": "PORT-O", "to_node": "PORT-D", "segment_id": "SEG-RED-SEA", "mode": "ocean",
+         "travel_hours": 480, "arrival_handling_hours": 48, "tcu_id": "TCU-REEFER-1", "carrier_id": "CAR-OCEAN",
+         "cost_items": [
+           {"code": "ocean_freight", "category": "freight", "charge_basis": "per_container", "rate": 300000},
+           {"code": "disruption_surcharge", "category": "surcharge", "charge_basis": "per_shipment", "rate": 50000,
+            "condition": "when_disruption_active:SEG-RED-SEA"},
+           {"code": "reefer_fee", "category": "temperature_control", "charge_basis": "per_container", "rate": 40000}
+         ]},
+        {"from_node": "PORT-D", "to_node": "DEST", "segment_id": "SEG-ROAD-PORT-D-DEST", "mode": "road",
+         "travel_hours": 24, "arrival_handling_hours": 0, "tcu_id": "TCU-REEFER-1", "carrier_id": "CAR-ROAD",
+         "cost_items": [
+           {"code": "road_on_carriage", "category": "pre_and_on_carriage", "charge_basis": "per_shipment", "rate": 30000}
+         ]}
+      ]
+    },
+    {
+      "profile_id": "ALT-CAPE", "mode_class": "ocean", "currency": "EUR", "change_fee": 20000,
+      "legs": [
+        {"from_node": "ORIGIN", "to_node": "PORT-O", "segment_id": "SEG-ROAD-ORIGIN-PORT-O", "mode": "road",
+         "travel_hours": 24, "arrival_handling_hours": 48, "tcu_id": "TCU-REEFER-1", "carrier_id": "CAR-ROAD",
+         "cost_items": [
+           {"code": "road_pre_carriage", "category": "pre_and_on_carriage", "charge_basis": "per_shipment", "rate": 30000}
+         ]},
+        {"from_node": "PORT-O", "to_node": "PORT-D", "segment_id": "SEG-CAPE", "mode": "ocean",
+         "travel_hours": 720, "arrival_handling_hours": 48, "tcu_id": "TCU-REEFER-1", "carrier_id": "CAR-OCEAN",
+         "cost_items": [
+           {"code": "ocean_freight", "category": "freight", "charge_basis": "per_container", "rate": 360000},
+           {"code": "bunker_surcharge", "category": "surcharge", "charge_basis": "pct_of", "rate": 1000, "pct_of_codes": ["ocean_freight"]},
+           {"code": "reefer_fee", "category": "temperature_control", "charge_basis": "per_container", "rate": 40000}
+         ]},
+        {"from_node": "PORT-D", "to_node": "DEST", "segment_id": "SEG-ROAD-PORT-D-DEST", "mode": "road",
+         "travel_hours": 24, "arrival_handling_hours": 0, "tcu_id": "TCU-REEFER-1", "carrier_id": "CAR-ROAD",
+         "cost_items": [
+           {"code": "road_on_carriage", "category": "pre_and_on_carriage", "charge_basis": "per_shipment", "rate": 30000}
+         ]}
+      ]
+    },
+    {
+      "profile_id": "ALT-RAIL", "mode_class": "rail", "currency": "EUR", "change_fee": 20000,
+      "legs": [
+        {"from_node": "ORIGIN", "to_node": "RAIL-O", "segment_id": "SEG-ROAD-ORIGIN-RAIL-O", "mode": "road",
+         "travel_hours": 24, "arrival_handling_hours": 24, "tcu_id": "TCU-REEFER-R", "carrier_id": "CAR-ROAD",
+         "cost_items": [
+           {"code": "road_pre_carriage", "category": "pre_and_on_carriage", "charge_basis": "per_shipment", "rate": 30000}
+         ]},
+        {"from_node": "RAIL-O", "to_node": "RAIL-D", "segment_id": "SEG-EURASIA-RAIL", "mode": "rail",
+         "travel_hours": 432, "arrival_handling_hours": 48, "tcu_id": "TCU-REEFER-R", "carrier_id": "CAR-RAIL",
+         "cost_items": [
+           {"code": "rail_freight", "category": "freight", "charge_basis": "per_container", "rate": 520000},
+           {"code": "reefer_fee", "category": "temperature_control", "charge_basis": "per_container", "rate": 40000}
+         ]},
+        {"from_node": "RAIL-D", "to_node": "DEST", "segment_id": "SEG-ROAD-RAIL-D-DEST", "mode": "road",
+         "travel_hours": 24, "arrival_handling_hours": 0, "tcu_id": "TCU-REEFER-R", "carrier_id": "CAR-ROAD",
+         "cost_items": [
+           {"code": "road_on_carriage", "category": "pre_and_on_carriage", "charge_basis": "per_shipment", "rate": 30000}
+         ]}
+      ]
+    },
+    {
+      "profile_id": "ALT-SEAAIR", "mode_class": "multimodal", "currency": "EUR", "change_fee": 20000,
+      "legs": [
+        {"from_node": "ORIGIN", "to_node": "PORT-O", "segment_id": "SEG-ROAD-ORIGIN-PORT-O", "mode": "road",
+         "travel_hours": 24, "arrival_handling_hours": 48, "tcu_id": "TCU-REEFER-2", "carrier_id": "CAR-ROAD",
+         "cost_items": [
+           {"code": "road_pre_carriage", "category": "pre_and_on_carriage", "charge_basis": "per_shipment", "rate": 30000}
+         ]},
+        {"from_node": "PORT-O", "to_node": "HUB-PORT", "segment_id": "SEG-ARABIAN-SEA", "mode": "ocean",
+         "travel_hours": 240, "arrival_handling_hours": 48, "tcu_id": "TCU-REEFER-2", "carrier_id": "CAR-OCEAN",
+         "cost_items": [
+           {"code": "ocean_freight", "category": "freight", "charge_basis": "per_kg", "rate": 60}
+         ]},
+        {"from_node": "HUB-PORT", "to_node": "HUB-AIRPORT", "segment_id": "SEG-ROAD-HUB-PORT-HUB-AIRPORT", "mode": "road",
+         "travel_hours": 4, "arrival_handling_hours": 20, "tcu_id": "TCU-AIR-A2", "carrier_id": "CAR-ROAD",
+         "cost_items": [
+           {"code": "transshipment", "category": "handling_and_transshipment", "charge_basis": "per_shipment", "rate": 60000}
+         ]},
+        {"from_node": "HUB-AIRPORT", "to_node": "AIRPORT-D", "segment_id": "SEG-AIR-HUB-AIRPORT-AIRPORT-D", "mode": "air",
+         "travel_hours": 10, "arrival_handling_hours": 24, "tcu_id": "TCU-AIR-A2", "carrier_id": "CAR-AIR",
+         "cost_items": [
+           {"code": "air_freight", "category": "freight", "charge_basis": "per_kg", "rate": 240},
+           {"code": "fuel_surcharge", "category": "surcharge", "charge_basis": "pct_of", "rate": 1500, "pct_of_codes": ["air_freight"]},
+           {"code": "cold_chain_handling", "category": "temperature_control", "charge_basis": "per_shipment", "rate": 80000}
+         ]},
+        {"from_node": "AIRPORT-D", "to_node": "DEST", "segment_id": "SEG-ROAD-AIRPORT-D-DEST", "mode": "road",
+         "travel_hours": 12, "arrival_handling_hours": 0, "tcu_id": "TCU-AIR-A2", "carrier_id": "CAR-ROAD",
+         "cost_items": [
+           {"code": "road_on_carriage", "category": "pre_and_on_carriage", "charge_basis": "per_shipment", "rate": 30000}
+         ]}
+      ]
+    }
+  ]
+}
