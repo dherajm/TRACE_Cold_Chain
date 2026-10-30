@@ -1,3 +1,4 @@
 # Runtime dependencies (Technical Design §1.1, §2.1).
-# M1 needs only Pydantic. fastapi and uvicorn are added when the API exists (M10).
+fastapi==0.162.0
 pydantic==2.14.2
+uvicorn==0.54.0

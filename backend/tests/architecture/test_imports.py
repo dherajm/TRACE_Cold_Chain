@@ -17,6 +17,7 @@ DOMAIN_PACKAGES = (
 )
 FORBIDDEN_IN_DOMAIN = ("app.orchestrator", "app.adapters", "app.llm", "app.api", "fastapi", "sqlite3")
 ORCHESTRATOR_ONLY = ("app.orchestrator.persistence", "app.adapters", "app.llm")
+API_LAYER = ("app.main", "app.api")
 
 
 def _within(module: str, package: str) -> bool:
@@ -69,6 +70,8 @@ def violations(graph: dict[str, set[str]]) -> list[str]:
                 found.append(f"{module} -> {target}: engines import only models and the standard library")
             if any(_within(module, p) for p in DOMAIN_PACKAGES) and any(_within(target, f) for f in FORBIDDEN_IN_DOMAIN):
                 found.append(f"{module} -> {target}: domain packages must not import infrastructure")
+            if any(_within(module, p) for p in API_LAYER) and any(_within(target, d) for d in DOMAIN_PACKAGES):
+                found.append(f"{module} -> {target}: the API layer calls the orchestrator, never engines or domain components")
             for restricted in ORCHESTRATOR_ONLY:
                 if (
                     _within(target, restricted)
@@ -81,7 +84,7 @@ def violations(graph: dict[str, set[str]]) -> list[str]:
 
 def test_scan_covers_m1_modules() -> None:
     graph = scan(APP_DIR)
-    assert {"app.config", "app.models.common", "app.models.provenance",
+    assert {"app.config", "app.main", "app.models.common", "app.models.provenance",
             "app.models.versions", "app.models.errors"} <= set(graph)
     assert "app.models.common" in graph["app.models.provenance"]
 
@@ -114,6 +117,7 @@ def test_checker_detects_violations(tmp_path: Path) -> None:
         "orchestrator/service.py": "from app.adapters.simulated import SimulatedDataAdapter\nfrom .persistence import db\n",
         "adapters/__init__.py": "",
         "adapters/simulated.py": "from .base import DataAdapter\n",
+        "main.py": "from app.engines.ttce import timeline\nfrom app.orchestrator import service\n",
     }
     for name, source in files.items():
         (app_dir / name).parent.mkdir(parents=True, exist_ok=True)
@@ -132,5 +136,6 @@ def test_checker_detects_violations(tmp_path: Path) -> None:
     assert any("app.orchestrator" in v for v in hits("app.recovery.rank"))
     assert any("sqlite3" in v for v in hits("app.recovery.rank"))
     assert any("app.llm" in v for v in hits("app.auth.users"))
+    assert [v for v in hits("app.main") if "app.engines" in v] and not [v for v in hits("app.main") if "app.orchestrator" in v]
     assert hits("app.orchestrator.service") == []
     assert hits("app.adapters.simulated") == []
