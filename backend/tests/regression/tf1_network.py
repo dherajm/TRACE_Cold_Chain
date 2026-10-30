@@ -1,4 +1,4 @@
-"""Builds TTCE and Planner kernel inputs for TF-1 (spec §11.2) from tests/fixtures/tf1_network.json.
+"""Builds TTCE, Planner, and Compliance kernel inputs for TF-1 (spec §11.2) from tests/fixtures/tf1_network.json.
 
 Network values carry basis `simulated`. Variants are built from V1 with
 `dataclasses.replace`, so only the edited inputs differ.
@@ -9,6 +9,8 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from app.compliance.framework import _ComplianceResult, _evaluate, _parse_rule_pack
+from app.compliance.inputs import _Carrier, _Excursion, _Node, _SubjectLeg, _Tcu, _TransportSubject
 from app.engines.ttce.estimate import _Estimate, _run_kernel, _TtceResult
 from app.engines.ttce.inputs import (
     _CapacityThreshold,
@@ -22,11 +24,17 @@ from app.engines.ttce.inputs import (
     _TtceRequest,
     _WeatherDelay,
 )
-from app.models.common import Basis, ChargeBasis, CostCategory, DisruptionKind, LegMode, ModeClass
+from app.models.common import Basis, ChargeBasis, CostCategory, DisruptionKind, LegMode, ModeClass, RegulatoryProfile
 from app.recovery.inputs import _PlannerRequest, _SupplyOption
 from app.recovery.planner import _plan_candidates, _PlannerResult
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "tf1_network.json"
+RULE_PACK_FILE = Path(__file__).resolve().parents[2] / "app" / "compliance" / "rule_packs" / "gdp_cold_chain_demo_v2.json"
+
+
+@cache
+def _raw() -> dict[str, Any]:
+    return json.loads(FIXTURE.read_text())
 
 
 def _element(raw: dict[str, Any]) -> _Element:
@@ -73,7 +81,7 @@ def _leg(raw: dict[str, Any]) -> _Leg:
 @cache
 def tf1_v1_request() -> _TtceRequest:
     """TF-1 V1 with every mode class selected, so road is reported unavailable (AC-28)."""
-    raw = json.loads(FIXTURE.read_text())
+    raw = _raw()
     packaging = raw["shipment"]["packaging_profile"]
     return _TtceRequest(
         ready_day=raw["ready_day"],
@@ -150,3 +158,52 @@ def plan(
 
 def ranks(result: _PlannerResult) -> dict[str, int | None]:
     return {c.evaluation.candidate_id: c.rank for c in result.candidates}
+
+
+def compliance(
+    request: _TtceRequest,
+    ambient_overrides: dict[str, tuple[int, int]] | None = None,
+    excursions: tuple[_Excursion, ...] = (),
+) -> dict[str, _ComplianceResult]:
+    """TTCE, then the Compliance Engine for every route profile (including unranked ones).
+
+    A leg's expected ambient is the season's climate profile for its segment,
+    unless the user overrides that segment (V6).
+    """
+    data = _raw()["compliance"]
+    climate = {segment: tuple(rng) for segment, rng in data["climate"][data["season"]].items()}
+    climate.update(ambient_overrides or {})
+    tcus = {
+        tcu_id: _Tcu(tcu_id, *t["product"], *t["ambient"], t["validated_duration_hours"], t["monitoring"])
+        for tcu_id, t in data["tcus"].items()
+    }
+    authorized = set(data["gdp_authorized_nodes"])
+    usage = {estimate.profile_id: estimate.tcu_usage for estimate in run(request).alternatives}
+    subjects = [
+        _TransportSubject(
+            candidate_id=profile.profile_id,
+            legs=tuple(
+                _SubjectLeg(
+                    leg_index=index,
+                    tcu=tcus.get(leg.tcu_id) if leg.tcu_id is not None else None,
+                    carrier=_Carrier(leg.carrier_id, data["carriers"].get(leg.carrier_id)),
+                    arrival_node=_Node(leg.to_node, leg.to_node in authorized),
+                    handling_hours=leg.arrival_handling_hours,
+                    expected_ambient_min_c=climate[leg.segment_id][0],
+                    expected_ambient_max_c=climate[leg.segment_id][1],
+                )
+                for index, leg in enumerate(profile.legs, start=1)
+            ),
+            tcu_usage=usage[profile.profile_id],
+            excursions=excursions,
+            shipment_released=data["shipment"]["released"],
+            shipment_batch_traceable=data["shipment"]["batch_traceable"],
+        )
+        for profile in request.route_profiles
+    ]
+    pack = _parse_rule_pack(json.loads(RULE_PACK_FILE.read_text()))
+    return {r.candidate_id: r for r in _evaluate(RegulatoryProfile.GDP_COLD_CHAIN, (pack,), subjects)}
+
+
+def failing_rules(results: dict[str, _ComplianceResult]) -> dict[str, set[str]]:
+    return {cid: {r.rule_id for r in result.rule_results if not r.passed} for cid, result in results.items()}

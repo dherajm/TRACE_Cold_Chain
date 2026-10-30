@@ -11,6 +11,37 @@
   "disruptions": [
     {"disruption_id": "DIS-RED-SEA", "kind": "closure", "element_id": "SEG-RED-SEA", "start_day": 1, "duration_days": 14}
   ],
+  "compliance": {
+    "description": "Compliance data for TF-1 (spec §11.2). Durations and ambient ranges are from the spec. The spec implies every TCU passes GDP-TEMP-01 and GDP-TEMP-03 without stating values; the 2 to 8 °C product ranges and monitoring = true are fixture choices. Every node is GDP-authorized and every carrier qualified, as the spec states.",
+    "season": "spring_autumn",
+    "shipment": {"released": true, "batch_traceable": true},
+    "carriers": {"CAR-ROAD": true, "CAR-AIR": true, "CAR-OCEAN": true, "CAR-RAIL": true},
+    "gdp_authorized_nodes": ["ORIGIN", "DEST", "AIRPORT-O", "AIRPORT-D", "PORT-O", "PORT-D", "RAIL-O", "RAIL-D", "HUB-PORT", "HUB-AIRPORT"],
+    "tcus": {
+      "TCU-AIR-P1": {"type": "passive", "product": [2, 8], "ambient": [0, 30], "validated_duration_hours": 120, "monitoring": true},
+      "TCU-REEFER-1": {"type": "active", "product": [2, 8], "ambient": [-20, 40], "validated_duration_hours": 1200, "monitoring": true},
+      "TCU-REEFER-R": {"type": "active", "product": [2, 8], "ambient": [-20, 40], "validated_duration_hours": 1200, "monitoring": true},
+      "TCU-REEFER-2": {"type": "active", "product": [2, 8], "ambient": [-20, 40], "validated_duration_hours": 1200, "monitoring": true},
+      "TCU-AIR-A2": {"type": "active", "product": [2, 8], "ambient": [-10, 40], "validated_duration_hours": 120, "monitoring": true}
+    },
+    "climate": {
+      "spring_autumn": {
+        "SEG-ROAD-ORIGIN-AIRPORT-O": [10, 25],
+        "SEG-AIR-AIRPORT-O-AIRPORT-D": [10, 25],
+        "SEG-ROAD-AIRPORT-D-DEST": [10, 25],
+        "SEG-ROAD-ORIGIN-PORT-O": [10, 25],
+        "SEG-RED-SEA": [10, 25],
+        "SEG-CAPE": [10, 25],
+        "SEG-ROAD-PORT-D-DEST": [10, 25],
+        "SEG-ROAD-ORIGIN-RAIL-O": [10, 25],
+        "SEG-EURASIA-RAIL": [-10, 25],
+        "SEG-ROAD-RAIL-D-DEST": [10, 25],
+        "SEG-ARABIAN-SEA": [10, 25],
+        "SEG-ROAD-HUB-PORT-HUB-AIRPORT": [10, 25],
+        "SEG-AIR-HUB-AIRPORT-AIRPORT-D": [10, 25]
+      }
+    }
+  },
   "nodes": [
     {"element_id": "ORIGIN"},
     {"element_id": "DEST"},

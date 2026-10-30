@@ -116,6 +116,17 @@ def test_scan_covers_recovery_modules() -> None:
     assert "app.engines.stockout.clock" in graph["app.recovery.evaluate"]
 
 
+def test_compliance_imports_only_models_and_the_standard_library() -> None:
+    # Architecture §16.2: compliance depends on models only; it never reads engines, the Planner, or files.
+    graph = scan(APP_DIR)
+    modules = {m for m in graph if _within(m, "app.compliance")}
+    assert {f"app.compliance.{name}" for name in ("inputs", "gdp_rules", "framework")} <= modules
+    for module in modules:
+        for target in graph[module]:
+            assert _is_stdlib(target) or _within(target, "app.models") or _within(target, "app.compliance"), (module, target)
+            assert not any(_within(target, m) for m in ("pathlib", "io", "os", "json")), (module, target)
+
+
 def test_import_rules_hold() -> None:
     assert violations(scan(APP_DIR)) == []
 
