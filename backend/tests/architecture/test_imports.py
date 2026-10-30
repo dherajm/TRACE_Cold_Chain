@@ -16,6 +16,11 @@ DOMAIN_PACKAGES = (
     "app.compliance", "app.workspace", "app.dossier", "app.traces", "app.engines",
 )
 FORBIDDEN_IN_DOMAIN = ("app.orchestrator", "app.adapters", "app.llm", "app.api", "fastapi", "sqlite3")
+# Engines are pure: no clock reads, randomness, I/O, or network (FR-CLK-09, FR-TTC-01, NFR-02, architecture §5.2 rule 6).
+IMPURE_STDLIB = (
+    "datetime", "time", "random", "secrets", "uuid", "os", "io", "pathlib", "shutil", "tempfile",
+    "socket", "ssl", "http", "urllib", "subprocess", "threading", "multiprocessing", "asyncio", "logging", "sqlite3",
+)
 ORCHESTRATOR_ONLY = ("app.orchestrator.persistence", "app.adapters", "app.llm")
 API_LAYER = ("app.main", "app.api")
 
@@ -68,6 +73,8 @@ def violations(graph: dict[str, set[str]]) -> list[str]:
                 found.append(f"{module} -> {target}: models import only the standard library, pydantic, and models")
             if _within(module, "app.engines") and not (_is_stdlib(target) or _within(target, "app.models")):
                 found.append(f"{module} -> {target}: engines import only models and the standard library")
+            if _within(module, "app.engines") and any(_within(target, m) for m in IMPURE_STDLIB):
+                found.append(f"{module} -> {target}: engines must not read clocks, use randomness, or do I/O")
             if any(_within(module, p) for p in DOMAIN_PACKAGES) and any(_within(target, f) for f in FORBIDDEN_IN_DOMAIN):
                 found.append(f"{module} -> {target}: domain packages must not import infrastructure")
             if any(_within(module, p) for p in API_LAYER) and any(_within(target, d) for d in DOMAIN_PACKAGES):
@@ -84,7 +91,7 @@ def violations(graph: dict[str, set[str]]) -> list[str]:
 
 def test_scan_covers_m1_modules() -> None:
     graph = scan(APP_DIR)
-    assert {"app.config", "app.main", "app.models.common", "app.models.provenance",
+    assert {"app.config", "app.main", "app.engines.stockout.clock", "app.models.common", "app.models.provenance",
             "app.models.versions", "app.models.errors"} <= set(graph)
     assert "app.models.common" in graph["app.models.provenance"]
 
@@ -109,6 +116,8 @@ def test_checker_detects_violations(tmp_path: Path) -> None:
         "engines/__init__.py": "",
         "engines/ttce/__init__.py": "",
         "engines/ttce/timeline.py": "from ...models import common\nimport fastapi\n",
+        "engines/stockout/__init__.py": "",
+        "engines/stockout/clock.py": "from dataclasses import dataclass\nfrom datetime import date\nimport random\n",
         "recovery/__init__.py": "",
         "recovery/rank.py": "from app.orchestrator import service\nimport sqlite3\n",
         "auth/__init__.py": "",
@@ -130,6 +139,9 @@ def test_checker_detects_violations(tmp_path: Path) -> None:
 
     assert any("app.config" in v for v in hits("app.models.bad"))
     assert any("requests" in v for v in hits("app.models.bad"))
+    clock_hits = hits("app.engines.stockout.clock")
+    assert any(" -> datetime:" in v for v in clock_hits) and any(" -> random:" in v for v in clock_hits)
+    assert not any(" -> dataclasses:" in v for v in clock_hits)
     # The relative import of models is allowed; only fastapi is flagged.
     assert hits("app.engines.ttce.timeline")
     assert all(" -> fastapi:" in v for v in hits("app.engines.ttce.timeline"))
