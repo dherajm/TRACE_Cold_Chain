@@ -1,0 +1,1486 @@
+# TRACE Agent Contracts
+
+| Field | Value |
+|-------|-------|
+| Document | Typed component contracts (Development Step 8) |
+| Status | Draft for review. **No application code exists.** These contracts describe interfaces to be implemented with Pydantic. Nothing here is implemented. |
+| Inputs | `CLAUDE.md`, `docs/PRODUCT_SPEC.md` ("spec"), `docs/ARCHITECTURE.md` ("architecture"), read in full |
+| Authority | `CLAUDE.md` governs engineering rules, calculation conventions, ranking rules, and golden values. The spec governs requirements, data models, and API capabilities. The architecture governs component boundaries. If this document disagrees with any of them, the source wins and this document must be corrected. |
+
+---
+
+## 0. How to read this document
+
+### 0.1 Status markers
+
+| Marker | Meaning |
+|--------|---------|
+| *(none)* | The field, rule, or behavior is stated in a source document. The source is cited. |
+| **†** | **Recommended identifier.** The spec names the concept in prose (e.g., "provider name") but gives no identifier. The snake_case name shown is a proposal, not an approved contract. |
+| **Pending Specification (P-nn)** | The source documents do not define this. Listed in §13 with what is missing and, where necessary, a recommendation. |
+| **Source conflict (C-nn)** | The source documents disagree. Listed in §14. Not resolved here. |
+| **Approved** | A Pending Specification item or Source conflict that the project owner has decided. It keeps its ID in the register and is marked approved. |
+
+### 0.2 Notation
+
+- Types use Python and Pydantic notation: `int`, `str`, `bool`, `list[T]`, `T | None`, `Literal[...]`.
+- **Required** means the field must be present. **Optional** means it may be absent. A field typed `T | None` that is required must be present, but may be `null` where the spec allows it.
+- Component and function names are **illustrative**. The spec says interface names may change during implementation (spec §6.4).
+- "Contract violation" means a caller broke a precondition that the orchestrator guarantees, such as passing unvalidated input to an engine. It is a programming error. The orchestrator fails closed: nothing is committed, and the failure is audited (NFR-04, FR-RTE-09).
+
+### 0.3 Interaction rules (all contracts)
+
+These come from architecture §5.2 and spec §6.2.
+
+1. Components communicate only through the Decision Orchestrator.
+2. The TTCE and the Stock-out Clock are pure functions: no persistence, no I/O, no clock reads, no randomness (FR-CLK-09, FR-TTC-01, FR-TTC-02, NFR-02).
+3. The `transport_disruption` analyzer may compose the TTCE, the Stock-out Clock, and the Recovery Planner as pure library calls (architecture ADR-04, Recommended).
+4. Compliance evaluation and dossier generation are separate components, called by the orchestrator. Analyzers never call them.
+5. Only the Decision Orchestrator persists application data or calls adapters (FR-ORC-11).
+6. No LLM output controls any quantitative calculation, ranking, compliance decision, routing, basis label, evidence status, approval, or execution (FR-LLM-03, FR-LLM-09).
+7. Every input and output crosses a component boundary as a validated Pydantic model (spec §6.2).
+
+---
+
+## 1. Common types
+
+These shared types are used by every contract. They belong in `backend/app/models/` (`CLAUDE.md` §11).
+
+### 1.1 Enumerations
+
+| Type | Values | Source |
+|------|--------|--------|
+| `Basis` | `user_provided`, `verified_evidence`, `unverified_evidence`, `assumption`, `simulated`, `derived`, `unknown` | Spec §7.1 |
+| `Source` | `simulated`, `user_input`, `sap_hana_cloud`, `sap_genai_hub` | Spec §7.1; `CLAUDE.md` §8.1 |
+| `AssumptionKind` † | `user`, `model_convention` | Spec §7.1 ("marked `model_convention`") |
+| `DecisionState` | `RECEIVED`, `NEEDS_CLARIFICATION`, `COVERAGE_UNAVAILABLE`, `DETECTED`, `ASSESSED`, `OPTIONS_GENERATED`, `COMPLIANCE_CHECKED`, `PENDING_APPROVAL`, `APPROVED`, `REJECTED`, `EXECUTED_SIMULATED`, `WITHDRAWN` | Spec §7.8 |
+| `ScenarioType` | `transport_disruption`, `tariff_change`, `supplier_outage`, `demand_shock`, `other` | Spec §4.4 |
+| `ScenarioSubtype` | `route_disruption`, `port_disruption`, `shipment_delay` | Spec §4.4, FR-TRN-01 |
+| `TypeStatus` | `declared`, `suggested`, `confirmed`, `unknown` | Spec §7.3 |
+| `ExtractionMethod` | `structured_input`, `clarification_answer`, `workspace_edit`, `key_value_parse`, `llm_proposed`, `adapter`, `derived` | Spec §7.3 |
+| `Confirmation` | `confirmed`, `proposed` | Spec §7.3 |
+| `CoverageResult` | `supported`, `needs_input`, `not_applicable` | Spec §6.4 |
+| `EvidenceSourceType` | `official_notice`, `carrier_advisory`, `carrier_quote`, `news_article`, `internal_document`, `user_upload`, `simulated_fixture`, `sap_system` (future) | Spec §7.4 |
+| `VerificationStatus` | `unverified`, `human_verified`, `simulated` | Spec §7.4 |
+| `RegulatoryProfile` | `gdp_cold_chain` (M); `none_declared` (S, FR-CMP-04) | Spec §10.4 |
+| `ModeClass` | `air`, `ocean`, `road`, `rail`, `multimodal` | Spec §7.6 |
+| `LegMode` | `air`, `ocean`, `road`, `rail` | Spec §7.6 (legs have a single `mode`). Whether a leg may itself be `multimodal` is not stated: **P-01**. |
+| `NodeType` | `site`, `port`, `airport`, `rail_terminal`, `hub` | Spec §7.6 |
+| `TcuType` | `active`, `passive` | Spec §7.6 |
+| `DisruptionKind` | `closure`, `capacity_restriction` | Spec §7.6 |
+| `ChargeBasis` | `per_kg`, `per_pallet`, `per_container`, `per_shipment`, `pct_of` | Spec §7.6, TC-02 |
+| `CostCategory` † | `freight`, `surcharge`, `handling_and_transshipment`, `temperature_control`, `pre_and_on_carriage`, `change_fee` | Spec §9.3 lists the categories in prose; identifiers are † |
+| `EstimateStatus` | `estimated`, `cost_unknown`, `transit_unknown`, `unavailable`, `excluded` | Spec §9.5 |
+| `OptionType` | `expedite`, `alternate_supplier`, `stock_transfer` | FR-REC-01 |
+| `CandidateKind` † | `transport_alternative`, `supply_option` | FR-REC-01 (two candidate sources) |
+| `Role` | `planner`, `approver` | FR-AUTH-02 |
+| `Season` | Values come from the dataset's climate profiles. Only `spring_autumn` appears in the spec (TF-1). The full value set is **P-02**. | Spec §7.6, §11.2 |
+| `WeatherConditionCode` | Values come from each element's weather-delay table. Examples: `storm_warning`, `severe_storm`. The full value set is **P-02**. | Spec §7.6 |
+
+### 1.2 Units and primitive types
+
+These follow spec §9.1 and `CLAUDE.md` §3 and §4.2. No floating-point values are used for quantities, money, time, or temperature.
+
+| Type | Representation | Constraints |
+|------|----------------|-------------|
+| `Day` | `int` | ≥ 1. Day 1 is the analysis start (spec §8). |
+| `Hours` | `int` | ≥ 0. Hours are relative to the start of Day 1. A window starting on Day *s* for *n* days covers `[(s − 1) × 24, (s − 1 + n) × 24)`. |
+| `InventoryUnits` | `int` | ≥ 0. Inventory units (e.g., packs or pens), never IU or SKUs. |
+| `Kg` | `int` | ≥ 0 |
+| `TemperatureC` | `int` | Integer °C |
+| `BasisPoints` | `int` | ≥ 0 |
+| `CapacityPct` | `int` | Range not specified. **P-03** (recommended: 0 to 100 inclusive). |
+| `CurrencyCode` | `str` | ISO 4217 code. Validating against the full ISO list versus a three-letter uppercase pattern is **P-04**. |
+| `Money` | `{amount_minor: int, currency: CurrencyCode}` | Integer minor units (spec §9.1). |
+| `Id` | `str` | Opaque, server-generated, never derived from content (architecture ADR-25, Recommended). Used for every record ID **except** `scenario_id` and `decision_id`. |
+| `ClientScenarioKey` † | `str` | **Client-supplied**, not server-generated. It is the `scenario_id` idempotency key (spec §7.2, FR-SEN-14). Because scenario and decision share one ID (spec §7.8), the same value is the `decision_id`. Uniqueness is enforced by the orchestrator: the same key with different content returns `IDEMPOTENCY_CONFLICT` (409). Format, length, and character-set constraints are **P-46**. |
+| `UtcTimestamp` | ISO 8601 UTC string | Injected by the orchestrator. Never read by pure components (NFR-02). |
+
+### 1.3 Representing values, unknowns, and permitted nulls
+
+The spec uses three distinct ideas that contracts must keep apart:
+
+1. **A known value.**
+2. **A `null` that the spec permits for a specific field** (spec §8.1). The spec gives `null` four different meanings, which must not be conflated:
+   - an event that **does not occur** in a non-empty horizon (breach day, stock-out day, a last fully covered day when the stock-out is on Day 1);
+   - **unbounded** days of cover (daily demand is 0);
+   - an **empty horizon** (*A* = 1): minimum end-of-day inventory, and every horizon-dependent day metric;
+   - **not needed**: a needed-by day whose required quantity is 0.
+3. **An unknown value.** It is never estimated and is shown as "Unknown" (spec §7.1, `CLAUDE.md` §1 rule 5).
+
+Because every output carries a `basis` (ARCH-05, NFR-07), the contracts use the basis to tell (2) and (3) apart, and a `null_meaning` field to tell the four kinds of (2) apart. This envelope structure is **approved by the project owner (P-05)** and recorded in spec §7.1 and `CLAUDE.md` §8.1.
+
+**`TracedValue[T]`** (for outputs):
+
+| Field | Type | Required | Rule |
+|-------|------|----------|------|
+| `value` | `T \| None` | Yes | When `basis = "unknown"`, `value` must be `null`. Otherwise `null` is allowed only for the fields and meanings in the table below. |
+| `null_meaning` † | `Literal["does_not_occur", "unbounded", "empty_horizon", "not_needed", "not_applicable"] \| None` | Yes | Required if and only if `value` is `null` and `basis` is not `unknown`. Must be a meaning permitted for that field below. |
+| `unit` | `str \| None` | Yes | Unit string for the value, e.g., `"inventory_units"`, `"hours"`, `"day"`. The unit vocabulary is **P-06**. |
+| `basis` | `Basis` | Yes | |
+| `source` | `Source` | Yes | |
+| `supporting_inputs` | `list[SupportingInput]` | Yes | Must be non-empty when `basis = "derived"` (spec §7.1). |
+| `basis_summary` | `dict[Basis, int]` | Yes when `basis = "derived"` | Counts of bases among the supporting inputs (spec §7.1). |
+| `trace_id` | `Id` | Yes for run outputs | Must resolve to a trace entry (FR-TRC-04). |
+| `unknown_reason` | `str \| None` | Yes | Required and non-empty if and only if `basis = "unknown"` (FR-TTC-04, FR-DOS-03). |
+
+**Permitted `null` meanings.** Any other `null` with a non-`unknown` basis is a contract violation.
+
+| Field | Permitted `null_meaning` | Source |
+|-------|--------------------------|--------|
+| `days_of_cover` | `unbounded` (daily demand is 0). Never `empty_horizon`: days of cover is independent of the horizon. | Spec §8, §8.1 |
+| `breach_day`, `stockout_day` (and the `resulting_` versions in §6) | `does_not_occur` (no event in a non-empty horizon); `empty_horizon` (*A* = 1) | Spec §8.1 |
+| `last_fully_covered_day` | `does_not_occur` (stock-out on Day 1); `empty_horizon` (*A* = 1) | Spec §8.1 |
+| `min_end_of_day_inventory` | `empty_horizon` only | Spec §8.1 |
+| `needed_by_day` (both extra quantities) | `not_needed` (quantity is 0 in a non-empty horizon); `empty_horizon` (*A* = 1, where both quantities are 0) | Spec §8.1, §8.2 |
+| TTCE values of an alternative whose status is `unavailable` or `excluded`, and that alternative's candidate-evaluation values (§6) | `not_applicable` † (no estimate is computed; the reason is in `status_reason` or `not_ranked_reason`) | Spec §9.5, FR-REC-05 |
+| Shortfall counts and required quantities (`uncovered_days`, `total_unmet_demand`, both extra quantities) | **None.** Never `null`; `0` means none. | Spec §8.1, FR-CLK-08 |
+
+When the horizon is empty, `empty_horizon` is used for every field that permits it (part of the approved P-05 structure).
+
+**`InputValue[T]`** (for inputs to pure components):
+
+| Field | Type | Required | Rule |
+|-------|------|----------|------|
+| `value` | `T \| Literal["unknown"]` | Yes | The literal `"unknown"` is allowed only where the spec permits an unknown input, e.g., a closure's `duration_days`, a cost `rate`, or a `change_fee` (spec §7.6). Required inputs can never be `"unknown"` when they reach an engine. |
+| `basis` | `Basis` | Yes | |
+| `source` | `Source` | Yes | |
+| `ref` | `InputRef` | Yes | Where the value came from, so it can appear in `supporting_inputs`. |
+| `supporting_inputs` | `list[SupportingInput]` | Yes; may be empty | Required non-empty when `basis = "derived"`. Spec §7.1 says every input value carries a basis, and a derived value "carries `supporting_inputs`: the input values with their bases, plus formula or rule IDs". `ref` identifies only where this value came from. It does **not** satisfy this requirement. |
+| `assumption_kind` | `AssumptionKind \| None` | Yes | Required when `basis = "assumption"`. |
+| `rationale` | `str \| None` | Yes | Required and non-empty when `basis = "assumption"` and `assumption_kind = "user"` (FR-SEN-10). |
+| `evidence_ids` | `list[Id]` | Yes; may be empty | |
+
+**`InputRef`** †:
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `kind` | `Literal["fact", "profile_parameter", "quote", "evidence", "run_output", "config"]` | Yes | Mirrors the reference kinds in FR-TRC-01: fact, profile-parameter, quote, and evidence IDs. `run_output` and `config` are † additions for values passed between stages and for rule thresholds. |
+| `id` | `Id` | Yes | |
+| `path` | `str \| None` | Yes | Location inside a profile or record (e.g., a leg field). Path syntax is **P-07**. |
+
+**`SupportingInput`**:
+
+| Field | Type | Required |
+|-------|------|----------|
+| `ref` | `InputRef` | Yes |
+| `basis` | `Basis` | Yes |
+| `value` | JSON value | Yes |
+| `rule_ids` | `list[str]` | Yes; the formula or rule IDs that consumed this input (spec §7.1) |
+
+### 1.4 Version references
+
+**`VersionSet`** is required on every run, dossier, routing decision, and relevant audit entry (ARCH-09, FR-AUD-02).
+
+| Field | Type | Value or rule |
+|-------|------|---------------|
+| `analyzer_id` | `str` | e.g., `transport_disruption` |
+| `analyzer_version` | `str` | Value not defined: **P-08** |
+| `ttce_time_version` | `str` | `ttce-time-v1` (spec §9.2) |
+| `ttce_cost_version` | `str` | `ttce-cost-v1` (spec §9.3) |
+| `clock_conventions_version` | `str` | Value not defined: **P-08** |
+| `rule_packs` | `list[{rule_pack_id: str, rule_pack_version: str, rule_set_version: str}]` | e.g., `gdp_cold_chain_demo`, version `v2`. Whether `rule_set_version` (FR-GDP-05) equals the pack version is **C-09**. |
+| `dataset_version` | `str` | The dataset is named `sim-network-v1`. Whether that name is also the version string is **P-08**. |
+
+### 1.5 Errors
+
+Pure components return typed results. They raise exceptions only for contract violations. Domain validation failures are returned as `ContractError` values, which the orchestrator maps to HTTP statuses (architecture §9.4).
+
+**`ContractError`** †:
+
+| Field | Type | Required |
+|-------|------|----------|
+| `code` | `str` (see §12) | Yes |
+| `field` | `str \| None` | Yes; names the offending field when there is one (FR-SEN-03, FR-WS-05) |
+| `message` | `str` | Yes; never contains secrets (NFR-05) |
+
+### 1.6 Record-level `source` and `basis` (FR-API-20, AC-11)
+
+FR-API-20 requires every response containing domain data to include `source` per record, and `basis` (plus `supporting_inputs` for derived values) on every fact, estimate, and claim. AC-11 requires every record to include `source`, with every MVP `source` being `simulated` or `user_input`. The contracts satisfy this as follows:
+
+1. **Required `source` on every record model.** Each of these models has a required `source: Source` field, even where its table in this document does not repeat the row: `Fact`, `Scenario`, `ClarificationQuestion`, `RoutingDecision`, `CoverageReport`, `EvidenceRecord`, `SupplyOption`, `Quote`, the §7.6 network entities in `ReferenceData`, `TransportEstimate`, `CostLine`, `InventoryImpact`, `UnknownInventoryImpact`, `CandidateEvaluation`, `ComplianceResult`, `Workspace`, `Variant`, `Run`, `ComparisonView`, `ReplayReport` (Should), `Dossier`, `MaterialClaim`, `TraceEntry`, the decision record (§11.3), and `AuditEntry`. `TracedValue` and `InputValue` also carry `source` on each value.
+2. **Required `basis`, and `supporting_inputs` for derived values.** Spec §7.1 says every fact, input value, estimate, and material claim carries a `basis`. A derived value carries `supporting_inputs`: the input values with their bases, plus formula or rule IDs. `SupportingInput` (§1.3) holds exactly those fields: `ref`, `basis`, `value`, `rule_ids`. FR-API-20, NFR-07, and AC-11 require all of this in responses. Representation by model:
+
+   | Model | `basis` | Derived-value provenance | Other references (not substitutes for `supporting_inputs`) |
+   |-------|---------|--------------------------|------------------------------------------------------------|
+   | `Fact` | Required | `supporting_inputs`, non-empty when `basis = "derived"` | `derived_from`: parent fact IDs, required when `extraction_method = "derived"` |
+   | `InputValue` | Required | `supporting_inputs`, non-empty when `basis = "derived"` | `ref`: origin of this value |
+   | `TracedValue` | Required | `supporting_inputs`, non-empty when `basis = "derived"`, plus `basis_summary` (spec §7.1) | `trace_id` |
+   | `MaterialClaim` | Required | Claim-level `supporting_inputs`, non-empty when `basis = "derived"`. If `value` is present, `value.supporting_inputs` too; the relationship is **P-51**. | `references` (ID lists; `trace_ids` non-empty when derived, FR-DOS-02) |
+3. **Allowed `source` values in responses.** In the default configuration (`TRACE_LLM_ENABLED=false`, simulated data adapter), response validation rejects any `source` other than `simulated` or `user_input` (AC-11). `sap_genai_hub` is permitted only on LLM-generated text, and only when that integration is verified and enabled (spec §7.1). `sap_hana_cloud` never occurs in the MVP.
+4. **`basis` and `source` are different.** `basis` says how a value is known or obtained (spec §7.1). `source` says which system it originated in (spec §7.1; `CLAUDE.md` §8.1). A value with `basis = "derived"` therefore does not, by itself, determine its `source`. The SIMULATED ESTIMATE label (spec §7.1) is derived from the bases of a value's supporting inputs; it is not a `source` assignment rule. The `Source` enum is unchanged.
+
+5. **Established `source` assignments.**
+
+   | Record or value | `source` | Established by |
+   |-----------------|----------|----------------|
+   | Values that originate directly from the user through the API: scenario-input facts, clarification answers, workspace edits, and user-entered quotes and supply options. **Excludes** facts first proposed by the LLM (`extraction_method = "llm_proposed"`), even after a user confirms them; their `source` stays unresolved (item 6, C-10). | `user_input` | The user is the originating system (spec §7.1, `CLAUDE.md` §8.1) |
+   | Client-submitted evidence records | `user_input` | Same; §9.3 |
+   | Records and values read from the Simulated Data Adapter: `sim-network-v1`, simulated master data, adapter-supplied evidence and supply options | `simulated` | Spec §7.1, §7.6 |
+   | The simulated execution record | `simulated` | FR-ORC-07, AC-07 (stated explicitly) |
+   | LLM-generated text (Optional) | `sap_genai_hub`, only when that integration is verified and enabled | Spec §7.1, `CLAUDE.md` §8.1 |
+   | Any MVP record | Never `sap_hana_cloud`; never an SAP source on simulated records | Spec §7.1, NFR-07 |
+
+6. **Unresolved `source` assignments (C-10).** The source documents do not say which `source` value applies to:
+   - **TRACE-computed records and values:** derived `Fact`s (e.g., a derived arrival day), derived `InputValue`s and `TracedValue`s, `TransportEstimate`, `CostLine`, `InventoryImpact`, `UnknownInventoryImpact`, `CandidateEvaluation`, `ComplianceResult`, `RoutingDecision`, `CoverageReport`, `ClarificationQuestion`, `Run`, `ComparisonView`, `ReplayReport` (Should), `TraceEntry`, `Dossier`, `MaterialClaim`, the decision record, and audit entries for system actions;
+   - **records that combine origins:** `Scenario` (user text plus adapter facts), `Workspace`, and `Variant`;
+   - **two intake paths:** facts confirmed by a user after an LLM proposal (Optional path), and fixture scenario inputs submitted through normal intake, whose values have basis `simulated` (spec §11).
+
+   AC-11 restricts the possible values to `simulated` or `user_input` in the MVP, but does not choose between them. Neither value is assigned here by assumption.
+
+7. **What must be decided, and what is not blocked.**
+   - **Decision required before the affected response contracts are final:** an explicit `source` assignment rule for each category in item 6, recorded first in the authoritative documents (spec §7.1 and `CLAUDE.md` §8.1), then here. Until then, the **presence** of `source` on these models is final, but its **value** is not. The response contracts for those models, the AC-11 tests that check their `source` values, and the FR-UI-14 SIMULATED DATA badge (which keys on `source = simulated`) cannot be finalized.
+   - **Not blocked:** the numerical calculation functions of the TTCE, Stock-out Clock, Recovery Planner, and Compliance Engine never read `source`. Their golden-value, ranking, and compliance-rule tests can proceed independently of source assignment.
+   - **Still blocked by C-10:** `source` is a required field on the output records listed in item 6. Until C-10 is decided, their final Pydantic output validation, serialization, and API-level tests (including the AC-11 `source` checks) cannot be finalized. No placeholder `source` value may be introduced to make these records validate. No component may hard-code a `source` value for TRACE-computed outputs, and tests must not assert on it. Recommended, not approved: once C-10 is decided, supply the value from one replaceable assignment rule.
+
+### 1.7 Fact
+
+From spec §7.3.
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `fact_id` | `Id` | Yes | |
+| `name` | `str` | Yes | Must match an analyzer input-schema name, or the fact is `unmapped` (FR-SEN-03) |
+| `value` | JSON value | Yes | Type checked against the input schema |
+| `unit` | `str \| None` | Yes | **P-06** |
+| `basis` | `Basis` | Yes | |
+| `source` | `Source` | Yes | |
+| `evidence_ids` | `list[Id]` | Yes; may be empty | |
+| `extraction_method` | `ExtractionMethod` | Yes | |
+| `confirmation` | `Confirmation` | Yes | Only `confirmed` facts are used in calculations (spec §7.3) |
+| `entered_by` | `Id` | Yes | Session user ID, or a component name for adapter and derived facts |
+| `entered_at` | `UtcTimestamp` | Yes | |
+| `derived_from` | `list[Id]` | Required when `extraction_method = "derived"` | Parent fact IDs (spec §7.3) |
+| `supporting_inputs` | `list[SupportingInput]` | Yes; may be empty | Required non-empty when `basis = "derived"` (spec §7.1; FR-API-20, NFR-07, AC-11). This is not interchangeable with `derived_from`. `derived_from` lists parent fact IDs; `supporting_inputs` carries the input values, their bases, and the formula or rule IDs. The two rules are checked separately: `basis = "derived"` requires `supporting_inputs`, and `extraction_method = "derived"` requires `derived_from`. |
+| `assumption_kind`, `rationale` | as in `InputValue` | Required when `basis = "assumption"` | |
+| `mapping_status` † | `Literal["mapped", "unmapped"]` | Yes | Spec requires that unmapped facts be stored and listed (FR-SEN-03) but defines no field: **P-09** |
+| `superseded_by` † | `Id \| None` | Yes | Architecture ADR-30 (Recommended) |
+
+---
+
+## 2. Scenario Interpreter (Disruption Sentinel)
+
+### 2.1 Responsibility
+
+Runtime intake. It records facts with their basis, suggests a scenario type from keywords, applies schema-defined derivations, and identifies missing inputs, unconfirmed proposals, unaccepted bases, and conflicts. It generates clarification questions and processes answers (spec §6.2, FR-SEN-01 to FR-SEN-13).
+
+### 2.2 Execution boundary
+
+Pure and deterministic. It is called only by the orchestrator, receives `now` and an ID generator, and does no persistence or I/O. It never calls the LLM. Optional LLM proposals arrive as already-validated `proposed` facts (FR-LLM-06, FR-LLM-08). Idempotency (FR-SEN-14), duplicate-shipment checks (FR-SEN-15), and withdrawal (FR-SEN-16) need stored data, so they belong to the orchestrator (§10).
+
+### 2.3 Operation `interpret`
+
+**Input `InterpretRequest`**
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `scenario_input` | `ScenarioInput` | Yes | Spec §7.2; see below |
+| `existing_scenario` | `Scenario \| None` | Yes | `null` on first submission; the stored scenario when intake re-runs |
+| `analyzer_schemas` | `list[AnalyzerSchemaRef]` | Yes | From the registry: `analyzer_id`, `version`, `scenario_types`, `subtypes`, `input_schema` |
+| `recognized_types` | `list[ScenarioType]` | Yes | Includes types without analyzers (spec §4.4) |
+| `keyword_table` | `KeywordTable` | Yes | Versioned config (FR-SEN-05). Structure is **P-10**. |
+| `adapter_facts` | `list[Fact]` | Yes; may be empty | Facts from the data adapter, with basis `simulated` and method `adapter`, used to detect FR-SEN-13 conflicts |
+| `coverage_findings` | `list[CoverageAssessment]` | Yes; may be empty | Analyzer-detected missing inputs and conflicts, e.g., direct arrival versus TTCE arrival (FR-SEN-11, EC-SEN-15; architecture ADR-29) |
+| `actor_id` | `Id` | Yes | From the session |
+| `now` | `UtcTimestamp` | Yes | Injected |
+
+**`ScenarioInput`** (spec §7.2)
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `scenario_id` | `ClientScenarioKey` | Yes | Client-supplied idempotency key (spec §7.2) |
+| `description` | `str \| None` | One of these two | Stored verbatim (FR-SEN-02) |
+| `structured_facts` | `dict[str, {value: JSON, unit: str \| None}] \| None` | One of these two | Whether intake facts may carry `evidence_ids` or assumption markers is **P-11** |
+| `declared_type` | `ScenarioType \| None` | Optional | |
+| `declared_subtype` | `ScenarioSubtype \| None` | Optional | |
+| `dataset_ref` | object \| `None` | Optional | Selects simulated-dataset records (product, nodes, route profiles). Structure is **P-12**. |
+| `evidence` | `list[EvidenceInput]` | Optional | §9 |
+| `candidate_options` | `list[SupplyOptionInput]` | Optional | §6 |
+| `quotes` | `list[QuoteInput]` | Optional | §4 |
+
+**Output `InterpretResult`**
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `scenario` | `Scenario` | See below |
+| `new_facts` | `list[Fact]` | For persistence and audit by the orchestrator |
+| `questions_raised` | `list[ClarificationQuestion]` | |
+| `errors` | `list[ContractError]` | Non-empty means the input was rejected and nothing should be persisted except the audit of the rejection |
+
+**`Scenario`** (spec §7.3)
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `scenario_id` | `ClientScenarioKey` | Equals the decision ID (spec §7.8) |
+| `description` | `str \| None` | Verbatim |
+| `scenario_type` | `ScenarioType \| None` | |
+| `scenario_subtype` | `ScenarioSubtype \| None` | |
+| `type_status` | `TypeStatus` | |
+| `type_suggestions` † | `list[{type: ScenarioType, subtype: ScenarioSubtype \| None, matched_keywords: list[str]}]` | The spec requires a deterministic suggestion but does not say how multiple matches are represented: **P-13** |
+| `facts` | `list[Fact]` | |
+| `evidence_ids` | `list[Id]` | |
+| `missing_inputs` | `list[MissingInput]` | |
+| `conflicts` | `list[Conflict]` | |
+| `clarification_questions` | `list[ClarificationQuestion]` | |
+| `state` | `DecisionState` | Set by the orchestrator, not the interpreter |
+
+**`MissingInput`** †: `{input_name: str, analyzer_id: str, reason: Literal["missing", "unconfirmed_proposal", "unaccepted_basis", "answered_unknown"]}`. The four reasons are the FR-SEN-08 categories, plus an explicit `unknown` answer (FR-SEN-10).
+
+**`Conflict`** †: `{conflict_id: Id, input_name: str, values: list[{value: JSON, basis: Basis, ref: InputRef}], origin: Literal["derived_vs_direct", "adapter_vs_user", "analyzer_finding"]}`. The origins correspond to FR-SEN-11, FR-SEN-13, and architecture ADR-29.
+
+**`ClarificationQuestion`** (spec §7.3)
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `question_id` | `Id` | |
+| `target` | `{input_name: str} \| {conflict_id: Id} \| {type_confirmation: true} \| {analyzer_choice: true}` | Type confirmation comes from FR-RTE-02 and analyzer choice from FR-RTE-06 |
+| `prompt` | `str` | Generated from a template. The template set is **P-14**. |
+| `reason` | `str` | Which analyzer needs the input, and for which result |
+| `accepted_answer_forms` | `list[Literal["value", "unknown", "assumption"]]` | All three for input questions (FR-SEN-09). Option lists for type and analyzer-choice questions. |
+| `options` | `list[str] \| None` | For a type question: registered types, recognized types without analyzers, and "none of these" (FR-RTE-02) |
+
+### 2.4 Operation `apply_answers`
+
+**Input `ApplyAnswersRequest`**
+
+| Field | Type | Required |
+|-------|------|----------|
+| `scenario` | `Scenario` | Yes |
+| `answers` | `list[ClarificationAnswer]` | Yes; may be empty if only confirmations are sent |
+| `confirmations` | `list[{fact_id: Id, confirm: bool}]` | Yes; may be empty |
+| `type_confirmation` | `{scenario_type: ScenarioType \| Literal["none_of_these"], subtype: ScenarioSubtype \| None} \| None` | Yes |
+| plus `analyzer_schemas`, `recognized_types`, `keyword_table`, `adapter_facts`, `coverage_findings`, `actor_id`, `now` | as in `interpret` | Yes |
+
+**`ClarificationAnswer`** †: `{question_id: Id, form: Literal["value", "unknown", "assumption"], value: JSON | None, unit: str | None, rationale: str | None, evidence_ids: list[Id]}`.
+
+**Output:** `InterpretResult`, as for `interpret`.
+
+### 2.5 Validation and behavior rules
+
+| Rule | Behavior | Source |
+|------|----------|--------|
+| Neither `description` nor `structured_facts` | Error `SCENARIO_INPUT_EMPTY` (422) | FR-SEN-01 |
+| Structured fact type or unit error | Error `FIELD_INVALID` (422) naming the field | FR-SEN-03 |
+| Structured fact name not in any schema | Stored as `unmapped`; never used in calculations | FR-SEN-03 |
+| Description: general rule | Stored verbatim and never parsed for instructions. In offline mode (the default: `TRACE_LLM_ENABLED=false`, no network), the interpreter creates **no** facts from the description: no numbers, no entities such as products, shipments, or network elements, and no dates. The only other deterministic output from the text is the keyword-based type suggestion (FR-SEN-05), which is a routing hint, not a fact. | FR-SEN-02, FR-SEN-05, FR-SEN-06 |
+| Description: LLM proposals | Not available offline. Only when the LLM is verified and enabled, validated proposals arrive as `proposed` facts with method `llm_proposed` (§11.8). | FR-LLM-06, FR-LLM-08 |
+| Type suggestion | Deterministic keyword match against the versioned table. Result `type_status = "suggested"`, or `"unknown"` with no match. Network elements are never inferred from text. | FR-SEN-05 |
+| Declared type | `type_status = "declared"`. A declared value outside `ScenarioType` is rejected with `FIELD_INVALID` (Recommended; the spec only defines the enum). | Spec §7.2 |
+| Type confirmation | `confirmed`. "None of these" sets the type to `other`. | FR-RTE-02, EC-RTE-02 |
+| `name: value` lines: the only offline exception | **Should** (FR-SEN-07). If implemented, the interpreter may parse explicit `name: value` lines whose `name` matches an input name in a candidate analyzer's schema. Lines that do not match are not parsed. Each parsed line becomes a fact with `confirmation = "proposed"` and method `key_value_parse`. A proposed fact is **never** used in calculations, coverage assessment, or to satisfy a missing input until a user confirms it through `apply_answers`; it then becomes `user_provided` (§2.5, "Confirming a proposed fact"). The matching rules (case, whitespace, value and unit syntax) are **P-49**. The basis of a proposed fact before confirmation is **P-50**. | FR-SEN-07, spec §7.3 |
+| Missing-input detection | Runs once the type is known; lists the four `MissingInput` reasons | FR-SEN-08 |
+| Questions | One per missing input or conflict, from templates | FR-SEN-09 |
+| Value answer | New fact, `basis = "user_provided"`, `source = "user_input"`, method `clarification_answer`, `confirmed` | FR-SEN-10 |
+| `unknown` answer | No fact value is created. The input stays missing with reason `answered_unknown`. Never defaulted. | FR-SEN-10, EC-SEN-08 |
+| Assumption answer | `basis = "assumption"`, `assumption_kind = "user"`, rationale required, else `ASSUMPTION_RATIONALE_REQUIRED` (422) | FR-SEN-10, EC-SEN-10 |
+| Confirming a proposed fact | `confirmation = "confirmed"` with `basis = "user_provided"` (spec §7.1: "confirmed by an authenticated user"). Rejecting it leaves it unused. | Spec §7.1, §7.3 |
+| Derivations | Schema-defined only, e.g., `new_arrival_day = original_arrival_day + delay_days`, giving a fact with `basis = "derived"` and `derived_from` | FR-SEN-11 |
+| Derived vs. direct conflict | Conflict question; neither value is chosen | FR-SEN-11, EC-SEN-07 |
+| Adapter vs. user conflict | Conflict question; neither silently overrides | FR-SEN-13, EC-SEN-13 |
+| Event defaults | Never created, e.g., no default closure duration or delay | FR-SEN-12, EC-SEN-11 |
+| Unknown `question_id` | Error. The code and HTTP status are **P-15** (recommended `UNKNOWN_REFERENCE`, 422). | Not specified |
+
+### 2.6 Example
+
+```json
+{
+  "scenario": {
+    "scenario_id": "scn-001",
+    "description": "Red Sea disruption is forcing reroutes on our cold-chain lane.",
+    "scenario_type": "transport_disruption",
+    "scenario_subtype": "route_disruption",
+    "type_status": "suggested",
+    "type_suggestions": [{"type": "transport_disruption", "subtype": "route_disruption", "matched_keywords": ["Red Sea"]}],
+    "facts": [],
+    "missing_inputs": [],
+    "clarification_questions": [
+      {"question_id": "q-1", "target": {"type_confirmation": true},
+       "prompt": "Please confirm the scenario type.", "reason": "Routing requires a confirmed type (FR-RTE-02).",
+       "accepted_answer_forms": ["value"],
+       "options": ["transport_disruption", "tariff_change", "supplier_outage", "demand_shock", "none_of_these"]}
+    ]
+  },
+  "errors": []
+}
+```
+
+Missing inputs are listed only after the type is confirmed (FR-SEN-08). No delay or network element is created from the text (EC-SEN-11).
+
+---
+
+## 3. Analyzer Router and analyzer interface
+
+### 3.1 Responsibility
+
+Maintains the analyzer registry, asks each registered analyzer to assess coverage, and returns a deterministic routing decision or a coverage report (spec §6.5, FR-RTE-01 to FR-RTE-09).
+
+### 3.2 Execution boundary
+
+Pure. Called by the orchestrator. It calls analyzers' `assess_coverage` as pure functions (architecture §3.2 View A). It does no persistence and no I/O; the orchestrator audits every routing decision (FR-RTE-03).
+
+### 3.3 Registry entry `AnalyzerRegistration`
+
+Exposed through `GET /analyzers` (FR-RTE-01).
+
+| Field | Type | Required |
+|-------|------|----------|
+| `analyzer_id` | `str` | Yes |
+| `version` | `str` | Yes (**P-08** for the value) |
+| `scenario_types` | `list[ScenarioType]` | Yes |
+| `subtypes` | `list[ScenarioSubtype]` | Yes |
+| `input_schema` | `list[InputSchemaField]` | Yes |
+| `control_catalog_definition` | `list[ControlDefinition]` | Yes (FR-API-06) |
+
+The production registry contains only `transport_disruption` (FR-RTE-01). A test-only stub may exist only in test registries (AC-24).
+
+**`InputSchemaField`** (spec §6.4)
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `name` | `str` | Yes | |
+| `type` | `str` | Yes | The type vocabulary is **P-16** |
+| `unit` | `str \| None` | Yes | **P-06** |
+| `required` | `bool` | Yes | |
+| `required_group` † | `str \| None` | Yes | The spec has "one of" requirements, e.g., current-plan arrival is `new_arrival_day` **or** a route plan (spec §10.4). How to express this is **P-17**. |
+| `accepted_bases` | `list[Basis]` | Yes | For `transport_disruption` required inputs: `user_provided`, `verified_evidence`, `unverified_evidence`, `assumption`, `simulated`, `derived` (spec §10.4) |
+| `derivation` | `str \| None` | Yes | e.g., `original_arrival_day + delay_days` (spec §10.4) |
+| `allows_unknown` † | `bool` | Yes | Whether the value may be `unknown`. Required inputs: false (FR-WS-13). Event inputs such as a closure duration: true. |
+
+**`ControlDefinition`** (FR-WS-12, spec §10.9 control catalog)
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `control_id` † | `str` | Yes | |
+| `label` | `str` | Yes | e.g., "Disruption: closure" |
+| `sets` | `list[str]` | Yes | Input names it sets |
+| `dependent_outputs` | `list[str]` | Yes | Rule IDs or output paths it affects (**P-07**) |
+| `mvp_status` † | `Literal["supported", "deferred", "unsupported"]` | Yes | From the catalog's "MVP status" column |
+| `status_label` | `str \| None` | Yes | e.g., "Deferred: tariff analyzer not implemented" (FR-WS-11) |
+
+**`EvaluatedControl`**: a `ControlDefinition` plus `enabled: bool`, `disabled_reason: str | None`, and `element_scope` † (per-element enablement, such as weather on PORT-D disabled, weather on SEG-EURASIA-RAIL enabled). Produced by `control_catalog(scenario, data)` and returned by `GET /workspaces/{id}` (FR-API-08).
+
+### 3.4 Analyzer interface
+
+This follows spec §6.4. All operations are pure.
+
+| Operation | Input | Output |
+|-----------|-------|--------|
+| `analyzer_id`, `version` | — | `str`, `str` |
+| `scenario_types`, `subtypes` | — | lists |
+| `input_schema` | — | `list[InputSchemaField]` |
+| `control_catalog(scenario, data)` | `Scenario`, `ReferenceData` | `list[EvaluatedControl]` |
+| `assess_coverage(scenario)` | `Scenario`, plus `ReferenceData` where needed for conflict checks (architecture ADR-29) | `CoverageAssessment` |
+| `required_data(scenario)` | `Scenario` | `list[DataRequest]` (structure is **P-18**) |
+| `run(inputs, data)` | `EffectiveInputs`, `ReferenceData` | `AnalyzerRunOutput` (§3.6) |
+| `ranking_keys` | — | The six-key policy (§6.5) |
+| `dossier_content(run)` | `AnalyzerRunOutput` | `list[MaterialClaim]` for dossier sections 3 and 4 (§10.4) |
+
+**`CoverageAssessment`**: `{analyzer_id: str, analyzer_version: str, result: CoverageResult, reasons: list[str], missing_inputs: list[MissingInput], conflicts: list[Conflict]}`.
+
+`ReferenceData` holds the simulated-dataset records requested via `required_data`, each value as an `InputValue` with `basis = "simulated"` and `source = "simulated"` unless overridden (spec §7.6). Its structure mirrors spec §7.6 entities.
+
+### 3.5 Operation `route`
+
+**Input `RouteRequest`**: `{scenario: Scenario, registry: list[AnalyzerRegistration], recognized_types: list[ScenarioType], reference_data: ReferenceData}`.
+
+**Output `RoutingDecision`**
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `outcome` | `Literal["routed", "needs_clarification", "coverage_unavailable"]` | |
+| `target_state` | `DecisionState` | `DETECTED`, `NEEDS_CLARIFICATION`, or `COVERAGE_UNAVAILABLE` |
+| `selected_analyzer` | `{analyzer_id: str, analyzer_version: str} \| None` | Set only when `routed` |
+| `assessments` | `list[CoverageAssessment]` | Every registered analyzer, in registry order. The order does not affect the outcome (spec §6.5 rule 2). |
+| `analyzer_choice_question` | `ClarificationQuestion \| None` | When more than one analyzer is `supported` (FR-RTE-06) |
+| `coverage_report` | `CoverageReport \| None` | When `coverage_unavailable` |
+
+**`CoverageReport`** (FR-RTE-08)
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `statement` | `str` | Exactly: "TRACE has no analytical coverage for this scenario and has not produced a recommendation." |
+| `facts_understood` | `list[Fact]` | With bases |
+| `scenario_type` | `ScenarioType` | |
+| `registered_analyzers` | `list[{analyzer_id: str, scenario_types: list[ScenarioType]}]` | |
+| `reason` | `str` | e.g., no analyzer for type; type `other`; no rule pack for regulatory profile (EC-RTE-07) |
+| `missing_inputs_or_capabilities` | `list[str]` | |
+| `user_options` | `list[Literal["provide_more_information", "reclassify", "withdraw"]]` † | All three (FR-RTE-08) |
+
+### 3.6 `transport_disruption` analyzer run output
+
+**`AnalyzerRunOutput`**: the analyzer composes the TTCE, Stock-out Clock, and Recovery Planner (architecture ADR-04).
+
+| Field | Type | Source |
+|-------|------|--------|
+| `transport_estimates` | `TtceResult \| None` | `null` without a route plan (FR-TRN-09) |
+| `transport_section_note` | `str \| None` | "Not available: no route plan in this scenario" when `transport_estimates` is `null` (FR-TRN-09) |
+| `baseline_arrival` | `TracedValue[Day]` | Direct, derived, or the TTCE current-plan estimate (FR-TRN-03). `basis = "unknown"` if the current plan is `transit_unknown`. |
+| `baseline_impact` | `InventoryImpact \| UnknownInventoryImpact` | §5 |
+| `candidates` | `PlannerResult` | §6 |
+| `rule_pack_selection` | `list[{rule_pack_id: str, rule_pack_version: str}]` | `gdp_cold_chain` → `gdp_cold_chain_demo` v2 (FR-TRN-06) |
+| `trace` | `list[TraceEntry]` | §10.4 |
+| `versions` | `VersionSet` | |
+
+### 3.7 Validation and failure rules
+
+| Rule | Behavior | Source |
+|------|----------|--------|
+| Type not declared or confirmed | `needs_clarification` with a type-confirmation question; no analyzer is asked | Spec §6.5 rule 1, FR-RTE-02 |
+| Exactly one `supported` | `routed` → `DETECTED` | Spec §6.5 rule 3 |
+| Matching analyzer reports `needs_input` | `needs_clarification` | FR-RTE-05 |
+| More than one `supported` | `needs_clarification` with an analyzer-choice question | FR-RTE-06 |
+| No analyzer for type, type `other`, or all `not_applicable` | `coverage_unavailable` with a report | FR-RTE-04 |
+| Missing regulatory profile | `needs_input` | FR-TRN-06 |
+| Unsupported regulatory profile | `not_applicable` → coverage unavailable, reason "no rule pack for this regulatory profile" | FR-TRN-06, EC-RTE-07 |
+| Closest-match fallback | Never | FR-RTE-07 |
+| Analyzer raises an exception | Contract error `ANALYZER_FAILED`. The orchestrator fails closed: no state advance, error audited, no partial recommendation. | FR-RTE-09, EC-RTE-05 |
+
+---
+
+## 4. Transit-Time and Cost Engine (TTCE)
+
+### 4.1 Responsibility
+
+Estimates each transport alternative's leg timeline, total transit `T`, arrival day `A`, TCU usage, and cost breakdown using rules TT-00 to TT-10, TC-01 to TC-05, and TQ-01 to TQ-03 (spec §9; `CLAUDE.md` §4).
+
+### 4.2 Execution boundary
+
+Pure library (FR-TTC-01, FR-TTC-02). No persistence, I/O, clock reads, or randomness. Called by the analyzer's `run`. It returns statuses rather than errors for unknown data (FR-TTC-04). It does **not** emit HTTP responses: FR-TTC-05 table validation happens at the workspace and intake boundary (architecture ADR-19; **C-04**).
+
+### 4.3 Input `TtceRequest`
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `ready_day` | `InputValue[Day]` | Yes | Start `t = (ready_day − 1) × 24` |
+| `current_node` | `InputValue[str]` | Yes | Origin of the route plan |
+| `destination_node` | `InputValue[str]` | Yes | |
+| `route_profiles` | `list[RouteProfile]` | Yes; may be empty | All profiles in the dataset for this origin and destination (FR-TRN-04) |
+| `current_plan_profile_id` | `str \| None` | Yes | `null` when the current plan has no route profile |
+| `mode_selection` | `list[ModeClass]` | Yes | Default: all modes that have profiles (spec §10.4). Filtering is on `mode_class`. |
+| `excluded_profile_ids` | `list[str]` | Yes; may be empty | Route selection control |
+| `nodes` | `list[Node]` | Yes | Spec §7.6, including optional delay tables |
+| `segments` | `list[Segment]` | Yes | Spec §7.6, including optional delay tables |
+| `disruptions` | `list[Disruption]` | Yes; may be empty | `duration_days` may be `"unknown"` |
+| `weather_conditions` | `list[WeatherCondition]` | Yes; may be empty | |
+| `shipment` | `{quantity: InputValue[InventoryUnits], packaging_profile: InputValue[{units_per_pallet: int, gross_kg_per_pallet: int, pallets_per_container: int}]} \| None` | Yes | Unknown, or `null`, makes cost unknown (TC-01, TC-05, EC-TTC-19) |
+| `quotes` | `list[Quote]` | Yes; may be empty | Spec §9.6 |
+| `analysis_start_date` | `str \| None` | Yes | Display only (TT-09) |
+
+**`RouteProfile`**, **`Leg`**, **`Node`**, **`Segment`**, **`Tcu`**, **`Carrier`**, **`CostItem`**, **`Disruption`**, and **`WeatherCondition`** use the fields in spec §7.6. Every numeric field is an `InputValue`, so overrides keep their own basis (FR-WS-03). Leg-level fields:
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `from_node`, `to_node` | `str` | Yes | |
+| `segment_id` | `str` | Yes | |
+| `mode` | `LegMode` | Yes | |
+| `travel_hours` | `InputValue[Hours] \| None` | One of travel hours, or both distance and speed | |
+| `distance_km`, `planning_speed_kmh` | `InputValue[int] \| None` | | TT-00 `ceil(distance_km / planning_speed_kmh)`. Speed > 0 required (Recommended; not stated). |
+| `arrival_handling_hours` | `InputValue[Hours]` | Yes | |
+| `tcu_id` | `str \| None` | Yes | `null` makes GDP-TEMP-01 fail for transport alternatives (spec §10.8) |
+| `carrier_id` | `str` | Yes | |
+| `cost_items` | `list[CostItem]` | Yes; may be empty | |
+| `leg_id` or index † | `int` | Yes | Legs are ordered (spec §7.6); excursions scoped to a leg need a stable reference (**P-19**) |
+
+**`Quote`** (spec §9.6): `quote_id`, `provider_name` †, `evidence_ids`, `valid_from_day` and `valid_until_day` (or validity `"unknown"`), `total_amount` (`Money`), optional `breakdown`, optional `quoted_transit_hours`, `includes: list[str]`. Which alternative a quote applies to (a `profile_id` reference) is implied but not named: `profile_id` † (**P-20**).
+
+### 4.4 Output `TtceResult`
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `alternatives` | `list[TransportEstimate]` | One per route profile, ordered by `profile_id` ascending (Recommended for determinism; **P-21**) |
+| `unavailable_modes` | `list[{mode_class: ModeClass, reason: str}]` | Selected modes with no profile (spec §9.5) |
+| `versions` | `{ttce_time_version: "ttce-time-v1", ttce_cost_version: "ttce-cost-v1"}` | FR-TTC-06 |
+| `trace` | `list[TraceEntry]` | Rule IDs TT-xx, TC-xx, TQ-xx |
+
+**`TransportEstimate`** (FR-TTC-03)
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `profile_id` | `str` | |
+| `mode_class` | `ModeClass` | |
+| `is_current_plan` | `bool` | |
+| `status` | `EstimateStatus` | |
+| `status_reason` | `str \| None` | Required for `transit_unknown`, `unavailable`, `excluded`, and `cost_unknown` |
+| `legs` | `list[LegTimeline]` | Empty for `unavailable` and `excluded` |
+| `total_transit_hours` | `TracedValue[Hours]` | TT-08. `basis = "unknown"` when transit is unknown. |
+| `arrival_day` | `TracedValue[Day]` | TT-09 `A = ready_day + ceil(T / 24)` |
+| `arrival_hour_offset` | `TracedValue[Hours]` | `(ready_day − 1) × 24 + T` |
+| `calendar_arrival_utc` | `str \| None` | Display only; only when `analysis_start_date` is given |
+| `tcu_usage` | `list[{tcu_id: str, hours: TracedValue[Hours]}]` | TT-10. Unknown when transit is unknown (EC-TTC-20). |
+| `cost` | `CostBreakdown` | |
+| `not_modelled_notes` | `list[{rule_id: "TT-03", element_id: str, mode: LegMode, condition_code: str, text: str}]` | Text format: "weather effect not modelled for *mode* and *condition* at *element*" |
+| `quote_usage` | `{quote_id: str, outcome: Literal["used", "expired_not_used", "used_validity_unknown"], replaced: list[Literal["cost", "transit"]]} \| None` | TQ-01 to TQ-03 |
+| `tt_rules_applied` | `bool` | `false` when a quote supplied transit hours (TQ-01, EC-TTC-16) |
+| `supporting_inputs` | `list[SupportingInput]` | |
+
+**`LegTimeline`** †: `{leg_index: int, from_node, to_node, segment_id, mode, start_hour: Hours, end_hour: Hours, adjustments: list[{rule_id: Literal["TT-01","TT-02","TT-03","TT-05","TT-06"], element_id: str, hours: Hours}], travel_hours: Hours, travel_derived_by_tt00: bool, handling_hours: Hours, duration_hours: Hours, tcu_id: str | None, carrier_id: str}`. For unknown transit, timeline fields after the point of unknown are `null`, with `status_reason` explaining why (**P-22** for the exact shape).
+
+**`CostBreakdown`**
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `currency` | `CurrencyCode \| None` | `null` if items use mixed currencies |
+| `items` | `list[CostLine]` | Known items are listed even when the total is unknown (TC-05) |
+| `total` | `TracedValue[Money]` | `basis = "unknown"` with a reason when TC-05 conditions apply |
+| `excluded_items` | `list[str]` | Always the spec §9.3 list: duties and tariffs, taxes, insurance, demurrage and detention, storage during waits, volumetric and minimum chargeable weight, currency conversion |
+
+**`CostLine`** †: `{code: str, category: CostCategory, charge_basis: ChargeBasis, charge_quantity: int | None, rate: InputValue[int], amount: TracedValue[Money], applied: bool, not_applied_reason: str | None, condition: str, leg_index: int | None}`. A change fee on the current plan is listed with `applied = false` and reason "not applied: current plan" (TC-04).
+
+### 4.5 Rules (unchanged from spec §9)
+
+| Rule | Contract behavior |
+|------|-------------------|
+| TT-00 | `travel_hours` or `ceil(distance_km / planning_speed_kmh)`. Neither → `transit_unknown`, reason "missing travel time" (EC-TTC-05). |
+| TT-01, TT-05 | Repeat waits until no closure window applies (EC-TTC-02). An unknown-duration closure that has started → `transit_unknown`, with the reason naming the element (EC-TTC-01). |
+| TT-02, TT-06 | Add the table hours. A `not_estimable` threshold → `transit_unknown` (EC-TTC-11). |
+| TT-03 | Add table hours for (leg mode, condition). With no entry, add nothing and add a `not_modelled_notes` item. |
+| TT-04, TT-07 | Add travel hours, then handling hours. |
+| TT-08 to TT-10 | As in spec §9.2. |
+| TC-01 to TC-05 | As in spec §9.3, with `round_half_up` for basis points (EC-TTC-07: 333 × 1,500 bp → 50). |
+| TQ-01 to TQ-03 | As in spec §9.6. "Valid" means analysis Day 1 lies inside `[valid_from_day, valid_until_day]` (TQ-02). Whether that window is inclusive at both ends is **P-23**. |
+| Status `excluded` | Profile is in `excluded_profile_ids` or its `mode_class` is not selected |
+| Status `unavailable` | No profile for a selected mode |
+| Temperature and climate | Never change transit or cost (spec §9.2) |
+
+### 4.6 Preconditions (contract violations if broken)
+
+The orchestrator and workspace guarantee these before calling the TTCE. If one is broken, the TTCE raises `TTCE_PRECONDITION_VIOLATED`, and the orchestrator fails closed.
+
+- A capacity restriction targets an element that has a capacity-delay table (FR-TTC-05).
+- A weather condition targets an element that has a weather-delay table (FR-TTC-05).
+- All integers are within range, and `ready_day ≥ 1`.
+- Referenced node, segment, TCU, and carrier IDs exist in the inputs.
+
+### 4.7 Example: TF-1 V1, current plan `ALT-SUEZ` (abridged)
+
+Values come from spec §11.2 and `CLAUDE.md` §9.3. Cost-line `code` values are illustrative †.
+
+```json
+{
+  "profile_id": "ALT-SUEZ",
+  "mode_class": "ocean",
+  "is_current_plan": true,
+  "status": "estimated",
+  "legs": [
+    {"leg_index": 2, "from_node": "PORT-O", "to_node": "PORT-D", "segment_id": "SEG-RED-SEA", "mode": "ocean",
+     "start_hour": 72, "adjustments": [{"rule_id": "TT-01", "element_id": "SEG-RED-SEA", "hours": 264}],
+     "travel_hours": 480, "handling_hours": 48, "end_hour": 864, "duration_hours": 792, "tcu_id": "TCU-REEFER-1"}
+  ],
+  "total_transit_hours": {"value": 888, "unit": "hours", "basis": "derived", "unknown_reason": null},
+  "arrival_day": {"value": 38, "unit": "day", "basis": "derived", "unknown_reason": null},
+  "tcu_usage": [{"tcu_id": "TCU-REEFER-1", "hours": {"value": 888, "basis": "derived"}}],
+  "cost": {
+    "currency": "EUR",
+    "items": [
+      {"code": "ocean_freight", "category": "freight", "amount": {"value": {"amount_minor": 300000, "currency": "EUR"}}, "applied": true},
+      {"code": "disruption_surcharge", "category": "surcharge", "condition": "when_disruption_active:SEG-RED-SEA", "amount": {"value": {"amount_minor": 50000, "currency": "EUR"}}, "applied": true},
+      {"code": "change_fee", "category": "change_fee", "amount": {"value": {"amount_minor": 20000, "currency": "EUR"}}, "applied": false, "not_applied_reason": "not applied: current plan"}
+    ],
+    "total": {"value": {"amount_minor": 450000, "currency": "EUR"}, "basis": "derived"}
+  }
+}
+```
+
+---
+
+## 5. Stock-out Clock (Inventory Impact Engine)
+
+### 5.1 Responsibility
+
+Inventory projection and metrics for one arrival day and a set of receipts, exactly as in spec §8 and `CLAUDE.md` §3 (FR-CLK-01 to FR-CLK-09).
+
+### 5.2 Execution boundary
+
+Pure library (FR-CLK-09). No persistence or I/O. Called by the analyzer (baseline impact) and the Recovery Planner (candidate evaluation). **It is never called with an unknown arrival day.** When *A* is unknown, the caller produces `UnknownInventoryImpact` instead (spec §8.1: "never computed from a guessed *A*").
+
+### 5.3 Input `ClockRequest`
+
+| Field | Type | Required | Validation |
+|-------|------|----------|------------|
+| `opening_inventory` | `InputValue[InventoryUnits]` | Yes | Integer ≥ 0 (FR-CLK-01, FR-CLK-02) |
+| `daily_demand` | `InputValue[InventoryUnits]` | Yes | Integer ≥ 0 |
+| `safety_stock` | `InputValue[InventoryUnits]` | Yes | Integer ≥ 0 |
+| `arrival_day` | `InputValue[Day]` | Yes | Integer ≥ 1; never `"unknown"` |
+| `receipts` | `list[{day: InputValue[Day], quantity: InputValue[InventoryUnits]}]` | Yes; may be empty | `day ≥ 1`; quantity a non-negative integer (FR-CLK-02). Whether a zero quantity is valid is **P-24**. |
+
+No `receipt_timing` input exists. The convention is fixed at `start_of_day` and recorded in the output (`CLAUDE.md` §3.1).
+
+### 5.4 Output `InventoryImpact`
+
+| Field | Type | Rule (spec §8, §8.1, §8.2) |
+|-------|------|----------------------------|
+| `horizon` | `{first_day: 1, last_day: Day \| None, empty: bool}` | Days 1 to *A* − 1. `empty = true` and `last_day = null` when *A* = 1. |
+| `projection` | `list[DayProjection]` | One per horizon day; empty when the horizon is empty |
+| `days_of_cover` | `TracedValue[int]` | `floor(opening / daily_demand)` from on-hand inventory only. `value = null` with `null_meaning = "unbounded"` when demand is 0. Independent of the horizon. |
+| `breach_day` | `TracedValue[Day]` | First day with end-of-day inventory strictly below safety stock. `null` with `does_not_occur` if none in a non-empty horizon; `null` with `empty_horizon` when *A* = 1. |
+| `stockout_day` | `TracedValue[Day]` | First day whose demand cannot be fully met. `null` with `does_not_occur` if none in a non-empty horizon; `null` with `empty_horizon` when *A* = 1. |
+| `last_fully_covered_day` | `TracedValue[Day]` | Stock-out day − 1; last horizon day if no stock-out. `null` with `does_not_occur` if the stock-out is on Day 1; `null` with `empty_horizon` when *A* = 1. |
+| `uncovered_days` | `TracedValue[int]` | Never `null`; `0` when none |
+| `total_unmet_demand` | `TracedValue[InventoryUnits]` | Never `null`; `0` when none |
+| `min_end_of_day_inventory` | `TracedValue[InventoryUnits]` | `null` with `empty_horizon` only when the horizon is empty |
+| `extra_to_avoid_stockout` | `{quantity: TracedValue[InventoryUnits], needed_by_day: TracedValue[Day]}` | `max(0, max S(d))`; quantity never `null`. Needed by the first day with `S(d) > 0`. `needed_by_day` is `null` iff quantity is 0: `not_needed`, or `empty_horizon` when *A* = 1. |
+| `extra_to_maintain_safety_stock` | `{quantity: TracedValue[InventoryUnits], needed_by_day: TracedValue[Day]}` | `max(0, max K(d))`; quantity never `null`. Needed by the first day with `K(d) > 0`, the earlier of breach and stock-out. `needed_by_day` is `null` iff quantity is 0: `not_needed`, or `empty_horizon` when *A* = 1. |
+| `prevents_stockout` | `bool` | `S(d) ≤ 0` on every horizon day (true for an empty horizon) |
+| `maintains_safety_stock` | `bool` | `K(d) ≤ 0` on every horizon day (true for an empty horizon) |
+| `ignored_receipts` † | `list[{day, quantity}]` | Receipts on or after Day *A* (spec §8.2) |
+| `receipt_timing` | `Literal["start_of_day"]` | |
+| `clock_conventions_version` | `str` | **P-08** |
+| `trace` | `list[TraceEntry]` | The spec defines no formula IDs for the Stock-out Clock, although FR-TRC-01 needs one for every output: **C-08** |
+
+**`DayProjection`**: `{day: Day, receipts: InventoryUnits, demand: InventoryUnits, demand_met: InventoryUnits, unmet_demand: InventoryUnits, end_of_day_inventory: InventoryUnits}` (FR-CLK-03).
+
+**`UnknownInventoryImpact`** †: `{status: "unknown", reason: str}`. This is produced by the caller, never by the Clock, when *A* is unknown (FR-TRN-03, AC-34).
+
+### 5.5 Invariants (must be tested)
+
+- Integers only. End-of-day inventory is never below 0. Unmet demand is not carried forward.
+- Receipts are applied at the start of their day, before demand. Receipts on or after Day *A* are ignored.
+- With an empty horizon, both extra quantities are `0` and both needed-by days are `null`, even when opening is below safety stock (EC-CLK-07, EC-CLK-07a, EC-CLK-16).
+- A required quantity is greater than 0 exactly when its needed-by day is non-null.
+- `S(d) = demand × d − opening − R(d)`; `K(d) = demand × d + safety_stock − opening − R(d)` (spec §8.2).
+
+### 5.6 Errors
+
+| Condition | Result | Source |
+|-----------|--------|--------|
+| Negative or non-integer quantity | `FIELD_INVALID` (422 at the boundary) | FR-CLK-02, EC-CLK-09 |
+| Receipt day < 1 | `FIELD_INVALID` | FR-CLK-02 |
+| Arrival day < 1, `"unknown"`, or missing | Contract violation (callers must not do this) | Spec §8.1 |
+
+### 5.7 Example: insulin regression fixture
+
+Golden values from `CLAUDE.md` §9.1, unchanged.
+
+```json
+{
+  "request": {"opening_inventory": 4200, "daily_demand": 420, "safety_stock": 840, "arrival_day": 12, "receipts": []},
+  "result": {
+    "horizon": {"first_day": 1, "last_day": 11, "empty": false},
+    "days_of_cover": 10,
+    "breach_day": 9,
+    "stockout_day": 11,
+    "last_fully_covered_day": 10,
+    "uncovered_days": 1,
+    "total_unmet_demand": 420,
+    "min_end_of_day_inventory": 0,
+    "extra_to_avoid_stockout": {"quantity": 420, "needed_by_day": 11},
+    "extra_to_maintain_safety_stock": {"quantity": 1260, "needed_by_day": 9},
+    "prevents_stockout": false,
+    "maintains_safety_stock": false
+  }
+}
+```
+
+In the real contract, each scalar above is wrapped in `TracedValue` (§1.3). It is shown unwrapped here for readability.
+
+---
+
+## 6. Recovery Planner (Recovery Option Engine)
+
+### 6.1 Responsibility
+
+Builds candidates from TTCE alternatives and supply options, evaluates each with the Stock-out Clock, and ranks them with the six keys in `CLAUDE.md` §5 (FR-REC-01 to FR-REC-07). It does **not** evaluate compliance or choose the recommendation.
+
+### 6.2 Execution boundary
+
+Pure library, called by the analyzer. It calls the Stock-out Clock as a pure function. No persistence or I/O.
+
+### 6.3 Input `PlannerRequest`
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `baseline_arrival` | `TracedValue[Day]` | Yes | `basis = "unknown"` makes supply options not evaluable (FR-TRN-05) |
+| `opening_inventory`, `daily_demand`, `safety_stock` | `InputValue[InventoryUnits]` | Yes | |
+| `scheduled_receipts` | `list[{day, quantity}]` | Yes; may be empty | Explicit empty list allowed (spec §10.4) |
+| `transport_estimates` | `list[TransportEstimate]` | Yes; may be empty | From the TTCE |
+| `supply_options` | `list[SupplyOption]` | Yes; may be empty | From the user or the adapter only |
+
+**`SupplyOption`** (FR-REC-01)
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `option_id` | `str` | Yes | |
+| `option_type` | `OptionType` | Yes | |
+| `quantity` | `InputValue[InventoryUnits]` | Yes | |
+| `arrival_day` | `InputValue[Day]` | Yes | |
+| `cost` | `InputValue[Money]` | Yes | May be `"unknown"` (FR-REC-01) |
+| `compliance_attributes` | object | Yes | The attribute names supply options use for the nine GDP rules are **not defined**: **P-25** |
+| `basis` | `Basis` | Yes | |
+| `source` | `Source` | Yes | |
+
+### 6.4 Output `PlannerResult`
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `status` † | `Literal["candidates_present", "no_candidates"]` | `no_candidates` is not an error (FR-REC-06) |
+| `candidates` | `list[CandidateEvaluation]` | All candidates, including unranked ones |
+| `cost_comparability` | `{comparable: bool, currencies: list[CurrencyCode], note: str \| None}` | If more than one currency: `comparable = false`, cost treated as unknown for ranking, and the note "costs not comparable: multiple currencies; no conversion in MVP" (spec §9.4, FR-REC-07) |
+| `trace` | `list[TraceEntry]` | Includes ranking-key values (FR-TRC-02) |
+
+**`CandidateEvaluation`**
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `candidate_id` | `str` | How candidate IDs are formed is not defined: **P-26** (recommended: `profile_id` for transport alternatives, `option_id` for supply options, matching the fixtures' `ALT-AIR` and `OPT-A`) |
+| `candidate_kind` | `CandidateKind` | |
+| `source_ref` | `{profile_id: str} \| {option_id: str}` | |
+| `is_current_plan` | `bool` | True for the current-plan transport alternative. It is ranked like any other candidate (TF-1 ranks `ALT-SUEZ` 5th). |
+| `evaluable` | `bool` | False for `transit_unknown`, `unavailable`, `excluded`, or supply options when *A* is unknown |
+| `not_ranked_reason` | `str \| None` | Required when `evaluable = false` |
+| `arrival_day` | `TracedValue[Day]` | The alternative's *A*, or the supply option's arrival |
+| `inventory_impact` | `InventoryImpact \| UnknownInventoryImpact` | Transport alternative: Clock with its own *A*. Supply option: Clock with baseline *A* plus the option as a receipt (FR-REC-02). |
+| `prevents_stockout`, `maintains_safety_stock` | `bool \| None` | `null` when not evaluable |
+| `resulting_breach_day`, `resulting_stockout_day` | `TracedValue[Day]` | |
+| `resulting_total_unmet_demand` | `TracedValue[InventoryUnits]` | |
+| `cost` | `TracedValue[Money]` | |
+| `ranking_key_values` † | `{k1_prevents_stockout: bool, k2_maintains_safety_stock: bool, k3_total_unmet: int, k4_arrival_day: int, k5_cost: int \| "unknown", k6_candidate_id: str} \| None` | Recorded for traceability (FR-TRC-02) |
+| `rank` | `int \| None` | 1-based; `null` when not ranked |
+
+### 6.5 Ranking contract (unchanged)
+
+Order by, in sequence (FR-REC-04, `CLAUDE.md` §5):
+
+1. `prevents_stockout = true` first;
+2. `maintains_safety_stock = true` first;
+3. lower `resulting_total_unmet_demand`;
+4. earlier `arrival_day`;
+5. lower cost; `unknown` cost after every known cost; all costs treated as unknown when not comparable (spec §9.4);
+6. `candidate_id` ascending. The collation for string ordering is **P-27** (recommended: Unicode code-point order).
+
+Ranking happens before compliance and never removes a candidate. Candidates that cannot be evaluated are listed with `rank = null` (FR-REC-05).
+
+### 6.6 Errors
+
+| Condition | Result |
+|-----------|--------|
+| Duplicate `candidate_id` | Contract violation `PLANNER_DUPLICATE_CANDIDATE_ID` † (fail closed) |
+| Invalid supply-option fields | Rejected earlier at intake or edit as `FIELD_INVALID` (422) |
+| No candidates | Not an error: `status = "no_candidates"` |
+
+### 6.7 Example: TF-1 V1 (two of five candidates)
+
+```json
+[
+  {"candidate_id": "ALT-AIR", "candidate_kind": "transport_alternative", "rank": 1,
+   "ranking_key_values": {"k1_prevents_stockout": true, "k2_maintains_safety_stock": true,
+     "k3_total_unmet": 0, "k4_arrival_day": 5, "k5_cost": 1367500, "k6_candidate_id": "ALT-AIR"}},
+  {"candidate_id": "ALT-SEAAIR", "candidate_kind": "transport_alternative", "rank": 2,
+   "ranking_key_values": {"k1_prevents_stockout": false, "k2_maintains_safety_stock": false,
+     "k3_total_unmet": 3000, "k4_arrival_day": 19, "k5_cost": 1060000, "k6_candidate_id": "ALT-SEAAIR"}}
+]
+```
+
+---
+
+## 7. Compliance Engine (GDP Compliance Filter)
+
+### 7.1 Responsibility
+
+Selects and loads the rule packs, then evaluates **all** rules for **every** candidate in every run. It returns individual rule results and overall compliance (FR-CMP-01 to FR-CMP-05, FR-GDP-01 to FR-GDP-07; `CLAUDE.md` §6).
+
+### 7.2 Execution boundary
+
+Pure (FR-GDP-07). Called by the orchestrator, never by an analyzer. The orchestrator loads the rule-pack config and passes it in. The same function is used for server-side re-evaluation at approval time, with the **current** config (FR-ORC-04, EC-ORC-09). No LLM input.
+
+### 7.3 Input `ComplianceRequest`
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `rule_pack_selection` | `list[{rule_pack_id, rule_pack_version}]` | Yes | From the analyzer run output |
+| `rule_pack_config` | `RulePackConfig` | Yes | Versioned config: ID, version, applicability, rules, thresholds (FR-CMP-01, FR-GDP-05). File structure is **P-28**. |
+| `candidates` | `list[ComplianceSubject]` | Yes | One per candidate, including unranked ones |
+| `regulatory_profile` | `RegulatoryProfile` | Yes | |
+
+**`ComplianceSubject`** (transport alternative): built by the orchestrator from the run outputs and reference data.
+
+| Field | Type | Used by |
+|-------|------|---------|
+| `candidate_id` | `str` | — |
+| `legs` | `list[{leg_index, tcu: Tcu \| None, carrier: Carrier, arrival_node: Node, handling_hours: InputValue[Hours], expected_ambient: {min_c: InputValue[TemperatureC], max_c: InputValue[TemperatureC]}}]` | TEMP-01, TEMP-03, TEMP-04, PARTNER-01, PARTNER-02 |
+| `tcu_usage` | `list[{tcu_id, hours: TracedValue[Hours]}]` | TRANSIT-01 |
+| `excursions` | `list[{scope: "shipment" \| {leg_index: int}, min_c, max_c, duration_hours}]` | TEMP-02, TEMP-04 (leg reference format **P-19**) |
+| `shipment_released` | `InputValue[bool]` | STATUS-01 |
+| `shipment_batch_traceable` | `InputValue[bool]` | TRACE-01 |
+
+**`ComplianceSubject`** (supply option): `candidate_id` plus `compliance_attributes` (**P-25**).
+
+Expected ambient per leg comes from the climate profile for the selected season, or a user override (spec §10.8). Season values: **P-02**.
+
+### 7.4 Output `ComplianceResult`
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `candidate_id` | `str` | |
+| `rule_results` | `list[RuleResult]` | All nine, every time (FR-GDP-02) |
+| `compliant` | `bool` | True only if every applicable rule passes (FR-GDP-03) |
+| `compliance_status` † | `Literal["compliant", "non_compliant", "not_evaluated_user_declared"]` | The third value is **Should** only (FR-CMP-04) |
+| `rule_pack_id`, `rule_pack_version`, `rule_set_version` | `str` | FR-GDP-05; **C-09** |
+| `trace_ids` | `list[Id]` | |
+
+**`RuleResult`**: `{rule_id: str, passed: bool, reason: str}` (FR-GDP-02). The reason `insufficient_data` is mandatory for missing inputs (FR-GDP-04). Other reasons are free text; a reason-code vocabulary is **P-29**.
+
+### 7.5 Rule set: `gdp_cold_chain_demo` v2 (unchanged)
+
+| Rule | Transport alternative passes when | Missing input |
+|------|----------------------------------|---------------|
+| `GDP-TEMP-01` | Every leg has a TCU whose validated product range lies within 2–8 °C (boundaries inclusive, EC-GDP-03) | Fail, `insufficient_data` |
+| `GDP-TEMP-02` | No declared excursion (shipment-level or on any leg) has `min_c ≤ 0` | — |
+| `GDP-TEMP-03` | Every TCU has `monitoring = true` | Fail, `insufficient_data` |
+| `GDP-TEMP-04` | Every leg's expected ambient range lies within its TCU's validated ambient range (limits inclusive, EC-GDP-05), **and** no declared excursion is outside 2–8 °C | Fail, `insufficient_data` |
+| `GDP-PARTNER-01` | Every carrier is qualified. Supply options: supplier and carrier (`CLAUDE.md` §6). Source of qualification: **C-03**. | Fail, `insufficient_data` |
+| `GDP-PARTNER-02` | Every node with handling hours > 0 is `gdp_authorized`. Supply options: receiving or transferring site. | Fail, `insufficient_data` |
+| `GDP-TRANSIT-01` | Every TCU's usage hours (TT-10) ≤ its `validated_duration_hours`. Supply options: declared transit attributes. | Unknown usage → fail, `insufficient_data` (EC-TTC-20) |
+| `GDP-STATUS-01` | Stock is released | Fail, `insufficient_data` |
+| `GDP-TRACE-01` | Batch traceability is maintained | Fail, `insufficient_data` |
+
+An excursion with `min_c = 0` fails both TEMP-02 and TEMP-04 (EC-GDP-06). Which rules are "applicable" is not defined: **P-30** (recommended: all nine always apply for `gdp_cold_chain`).
+
+### 7.6 Errors and failure behavior
+
+| Condition | Result | Source |
+|-----------|--------|--------|
+| Required pack missing or invalid | `RULE_PACK_UNAVAILABLE` †. No candidate is compliant. The orchestrator stops before `COMPLIANCE_CHECKED`, or rejects the run, and audits. | FR-CMP-02, EC-GDP-04 |
+| Any attempt to disable, skip, or override rules | Impossible by contract: no such input exists | FR-CMP-03, FR-GDP-06 |
+
+### 7.7 Example: insulin OPT-B
+
+```json
+{
+  "candidate_id": "OPT-B",
+  "compliant": false,
+  "compliance_status": "non_compliant",
+  "rule_pack_id": "gdp_cold_chain_demo", "rule_pack_version": "v2",
+  "rule_results": [
+    {"rule_id": "GDP-TEMP-01", "passed": true, "reason": "…"},
+    {"rule_id": "GDP-PARTNER-01", "passed": false, "reason": "Supplier not on qualified list"}
+  ]
+}
+```
+
+The real result lists all nine rules. Only `GDP-PARTNER-01` fails for OPT-B (AC-03).
+
+---
+
+## 8. Simulation Workspace
+
+### 8.1 Responsibility
+
+Variant rules, input-override validation, effective-input resolution, `changed_outputs`, comparison, and reset. The run model is defined here (FR-WS-01 to FR-WS-17; spec §6.6, §7.5).
+
+### 8.2 Execution boundary
+
+Pure logic, called by the orchestrator. The orchestrator persists variants and runs, holds the per-variant lock that serializes runs (spec §6.6), and executes the pipeline. Replay is **Should** (FR-WS-08). Run-history navigation is **Deferred** (FR-WS-17) and has no contract here.
+
+### 8.3 Records
+
+**`Workspace`** (spec §7.5): `{workspace_id: Id, scenario_id: ClientScenarioKey, baseline_variant_id: Id, variant_ids: list[Id] (≤ 10), decision_variant_id: Id}`. Whether `workspace_id` equals `scenario_id` is architecture ADR-11 (**P-31**).
+
+**`Variant`** (spec §7.5): `{variant_id: Id, name: str, parent_variant_id: Id | None, input_overrides: list[Fact], created_by: Id, locked: bool, is_baseline †: bool}`. The baseline is immutable. Overrides use `extraction_method = "workspace_edit"`.
+
+**`Run`** (spec §7.5)
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `run_id` | `Id` | |
+| `variant_id` | `Id` | |
+| `sequence` | `int` | Unique per variant, increasing |
+| `effective_input_snapshot` | `EffectiveInputs` | All inputs with bases and references |
+| `versions` | `VersionSet` | |
+| `outputs` | `RunOutputs` | Below |
+| `trace` | `list[TraceEntry]` | |
+| `dossier` | `Dossier` | Whether every run carries one is **C-02** |
+| `dossier_version` | `str` | SHA-256 (§10) |
+| `changed_outputs` | `list[str]` | Relative to the variant's previous run. Key format is **P-07**. |
+| `created_by` | `Id` | |
+| `created_at` | `UtcTimestamp` | |
+| `replay_of` | `Id \| None` | **Should** |
+
+**`RunOutputs`** †: `{analyzer_output: AnalyzerRunOutput, compliance_results: list[ComplianceResult], recommended_candidate_id: str | None, recommendation_rule: "highest_ranked_compliant"}`.
+
+### 8.4 Operations
+
+| Operation | Input | Output | Notes |
+|-----------|-------|--------|-------|
+| `create_workspace` | Confirmed scenario facts | `Workspace`, baseline `Variant` | FR-WS-01 |
+| `create_variant` | `{workspace, source_variant_id, name}` | `Variant` or error | Copy of the baseline or another variant. More than 10 → `VARIANT_LIMIT_EXCEEDED` (422). FR-WS-02. |
+| `validate_edits` | `{variant, edits: list[InputEdit], evaluated_controls, reference_data, input_schema, decision_state}` | `{effective_inputs: EffectiveInputs} \| {errors: list[ContractError]}` | Rules below |
+| `resolve_effective_inputs` | Baseline facts, overrides, evidence statuses | `EffectiveInputs` | Basis computed by the Evidence Manager (§9) |
+| `compute_changed_outputs` | Previous `RunOutputs`, new `RunOutputs` | `list[str]` | FR-WS-09 |
+| `reset_variant` | `{variant}` | Variant with empty overrides | FR-WS-06 |
+| `compare` | `list[Run]` (2–4) | `ComparisonView` | FR-WS-07 |
+| `replay` (**Should**) | Stored `Run`, current versions | `ReplayReport` | FR-WS-08 |
+
+**`InputEdit`** †: `{input_name: str, value: JSON | "unknown", unit: str | None, as_assumption: bool, rationale: str | None, evidence_ids: list[Id]}`. Whether edits address input names or control IDs is **P-32** (recommended: input names, checked against the catalog's `sets`).
+
+### 8.5 Validation rules for `validate_edits`
+
+| Rule | Error | Source |
+|------|-------|--------|
+| Edit targets an input not in an **enabled** control's `sets` | `CONTROL_DISABLED` (422) with the disabled reason | FR-WS-12 |
+| Edit targets an unsupported or deferred control (tariff, exchange rates) | `CONTROL_UNSUPPORTED` (422); never stored | FR-WS-11, EC-WS-02 |
+| Required input set to `"unknown"` | `REQUIRED_INPUT_UNKNOWN` (422) | FR-WS-13, EC-WS-03 |
+| Capacity restriction on an element without a capacity-delay table | `DELAY_TABLE_MISSING` (422) | FR-TTC-05, EC-TTC-12 |
+| Weather condition on an element with **no** weather-delay table | `DELAY_TABLE_MISSING` (422) | FR-TTC-05, EC-TTC-12a |
+| Weather condition on an element whose table lacks the (mode, condition) entry | **Accepted**; the TTCE reports "not modelled" | FR-TTC-05, EC-TTC-13 |
+| Assumption without rationale | `ASSUMPTION_RATIONALE_REQUIRED` (422) | FR-WS-03, FR-SEN-10 |
+| Type, range, or unit error | `FIELD_INVALID` (422) | FR-WS-05 |
+| Edit to the decision variant after `APPROVED` | `VARIANT_LOCKED` (409) | FR-WS-15, EC-WS-11 |
+| Edit to the baseline variant | Rejected. The code and status are **P-33** (the spec says only that the baseline is immutable). | Spec §7.5 |
+| Origin or destination change that leaves the current plan's profile not serving the pair, with no replacement | `FIELD_INVALID` (422) naming the conflict | EC-WS-13 |
+| Edit whose resulting dossier fails validation | `DOSSIER_INVALID` †; variant rolled back | FR-WS-14 |
+
+On any error, the variant and its current run are unchanged (FR-WS-05).
+
+### 8.6 `ComparisonView` (FR-WS-07)
+
+| Field | Type |
+|-------|------|
+| `variant_ids` | `list[Id]` (2–4) |
+| `input_differences` | `list[{input_name, values_by_variant: dict[Id, JSON]}]` |
+| `candidates` | `list[{candidate_id, by_variant: dict[Id, {arrival_day, transit_hours, cost, compliant, rank, status}]}]` |
+| `inventory_metrics` | `dict[Id, InventoryImpact \| UnknownInventoryImpact]` |
+| `recommendation` | `dict[Id, str \| None]` |
+| `dossier_version` | `dict[Id, str]` |
+
+A request outside 2–4 variants returns `FIELD_INVALID` (422) (Recommended; the spec gives only the range).
+
+### 8.7 `ReplayReport` (Should)
+
+`{run_id: Id, identical: bool, differing_outputs: list[str], version_differences: list[{component: str, stored: str, current: str}]}`. The original run is never modified (FR-WS-08).
+
+---
+
+## 9. Evidence Manager
+
+### 9.1 Responsibility
+
+Validates evidence records, enforces immutability and supersession, validates verification requests and links, and computes the basis of linked facts and inputs (spec §7.4, FR-EVD-01 to FR-EVD-08).
+
+### 9.2 Execution boundary
+
+Pure, called by the orchestrator. It never creates evidence on its own (FR-EVD-08). LLM summaries (Optional, FR-LLM-07) are produced outside this component and never create evidence, claims, or verification status. The orchestrator persists records and triggers the re-run required by FR-EVD-07.
+
+### 9.3 Input `EvidenceInput` and output `EvidenceRecord`
+
+**`EvidenceInput`**: client-submitted, through `POST /scenarios/{id}/evidence` (FR-API-04) or `ScenarioInput.evidence` (spec §7.2). It contains only fields a client may set.
+
+| Field | Type | Required | Rule |
+|-------|------|----------|------|
+| `source_type` | `EvidenceSourceType` | Yes | `sap_system` is future-only. Whether a client may submit `simulated_fixture` is **P-48**. |
+| `source_reference` | `str` | Yes | Non-empty |
+| `locator` | `str \| None` | Where available | |
+| `locator_unavailable_reason` | `str \| None` | Required if `locator` is `null` | FR-EVD-02 |
+| `published_at`, `observed_at`, `retrieved_at` | `UtcTimestamp \| None` | Where available or applicable | Never defaulted (EC-EVD-03). `retrieved_at` is required "for web sources". How a web source is identified is **P-34**. |
+| `claims` | `list[{statement: str, field: str \| None, value: JSON \| None, unit: str \| None}]` | At least one | |
+| `excerpt` | `str \| None` | Optional | "Short"; the length limit is **P-35** |
+| `limitations` | `str` | Yes, non-empty | FR-EVD-02 |
+| `supersedes` | `Id \| None` | Optional | Must reference an existing record |
+
+**`EvidenceRecord`**: the stored and returned record. It contains every `EvidenceInput` field plus these **server-generated** fields, which a client can never set:
+
+| Field | Type | Set by | Rule |
+|-------|------|--------|------|
+| `evidence_id` | `Id` | Server | |
+| `verification_status` | `VerificationStatus` | Server | `simulated` for adapter-supplied records; `unverified` for client submissions at creation (spec §7.4) |
+| `verified_by`, `verified_at` | `Id \| None`, `UtcTimestamp \| None` | Server, on verification | From the session and the injected clock (FR-EVD-04) |
+| `recorded_by` | `str` | Server | Session user ID for client submissions; for adapter-supplied records the adapter component name (Recommended) |
+| `recorded_at` | `UtcTimestamp` | Server | Injected clock |
+| `source` | `Source` | Server | `user_input` for client submissions; `simulated` for simulated-adapter records (spec §7.1) |
+
+Whether a request that includes any server-generated field is rejected (422) or has those fields ignored is **P-47**. Either way, server-generated values are never taken from the client.
+
+How verification is stored without mutating an immutable record is architecture ADR-31 (**P-36**). The contract exposes the effective `verification_status`, `verified_by`, and `verified_at` either way.
+
+### 9.4 Operations
+
+| Operation | Input | Output | Errors |
+|-----------|-------|--------|--------|
+| `validate_new` | `EvidenceInput`, server context (`actor_id`, `now`, origin `client` or `adapter` †), existing IDs | `EvidenceRecord` with server-generated fields set | `FIELD_INVALID` (422) for missing `limitations`, missing locator without reason, no claims, or an unknown `supersedes` |
+| `validate_verification` | Record, `actor_id`, `now` | Verification event | `EVIDENCE_SIMULATED_NOT_VERIFIABLE` † for simulated records (status code **P-37**). **Should:** verifier must differ from recorder (FR-EVD-05). |
+| `validate_links` | `list[Id]`, known evidence IDs | OK or error | Unknown ID → `UNKNOWN_EVIDENCE` † (422, FR-EVD-06, EC-EVD-04) |
+| `compute_basis` | Linked records' effective statuses | `Basis` | — |
+
+### 9.5 Basis determination (FR-EVD-06)
+
+| Linked evidence | Resulting basis |
+|-----------------|-----------------|
+| At least one `human_verified` record supporting the value | `verified_evidence` |
+| Only `unverified` records | `unverified_evidence` |
+| No evidence | The basis of the value itself is unchanged, e.g., `user_provided` |
+| Only `simulated` records | **Not specified: P-38** |
+| Superseded records | The dossier references the current record; both remain in history (EC-EVD-06). Whether a superseded record still counts toward basis is **P-39**. |
+
+---
+
+## 10. Dossier Builder and Validator
+
+### 10.1 Responsibility
+
+Builds the ten-section dossier, validates every material claim, and computes `dossier_version` (spec §7.7, FR-DOS-01 to FR-DOS-10, FR-TRC-04).
+
+### 10.2 Execution boundary
+
+Pure, called by the orchestrator after compliance evaluation and recommendation selection. It never calls the analyzer or the Compliance Engine. Optional LLM narrative is generated elsewhere, validated (FR-LLM-08), and is never part of the hashed content (Recommended).
+
+### 10.3 Input `DossierRequest`
+
+| Field | Type | Required |
+|-------|------|----------|
+| `scenario` | `Scenario` | Yes |
+| `run_id`, `variant_id` | `Id` | Yes |
+| `analyzer_output` | `AnalyzerRunOutput` | Yes |
+| `analyzer_claims` | `list[MaterialClaim]` | Yes (from `dossier_content`, sections 3 and 4) |
+| `compliance_results` | `list[ComplianceResult]` | Yes |
+| `recommended_candidate_id` | `str \| None` | Yes |
+| `evidence_records` | `list[EvidenceRecord]` | Yes; may be empty |
+| `trace` | `list[TraceEntry]` | Yes |
+| `versions` | `VersionSet` | Yes |
+| `required_acknowledgements` | `list[str]` | Yes; may be empty (`acknowledge_no_rule_pack` only under FR-CMP-04, **Should**) |
+| `audit_history` | `list[AuditEntry]` | Yes, for section 10. Hash treatment: **C-01** |
+| `now` | `UtcTimestamp` | Yes |
+
+### 10.4 Output `Dossier`
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `sections` | Ten ordered sections, as in spec §7.7 | Each is `{number: 1..10, title: str, available: bool, not_available_reason: str \| None, claims: list[MaterialClaim], content: JSON}` |
+| `dossier_version` | `str` | SHA-256 hex of the canonical JSON. Canonical form and hash scope: **C-01**. |
+| `versions` | `VersionSet` | |
+| `recommended_candidate_id` | `str \| None` | |
+| `approvable_candidate_ids` | `list[str]` | Compliant candidates (section 9) |
+| `required_role` | `Literal["approver"]` | Section 9 |
+| `simulated_notice` | `bool` | True when any data is simulated |
+| `run_id`, `variant_id`, `generated_at` | `Id`, `Id`, `UtcTimestamp` | Excluded from the hash under the recommended scope (C-01) |
+
+Section 8 must list:
+
+- every assumption (user and `model_convention`);
+- unverified evidence and evidence limitations;
+- unknown inputs and quote validity issues;
+- model versions;
+- the TTCE limitations (spec §9.7) and excluded cost items;
+- a simulated-data notice when applicable (FR-DOS-06).
+
+**`MaterialClaim`** †
+
+| Field | Type | Required | Rule |
+|-------|------|----------|------|
+| `claim_id` | `Id` | Yes | |
+| `section` | `int` (1, 3, 4, 5, 6, or 7) | Yes | Material claims are in sections 1 and 3–7 (spec §7.7) |
+| `kind` | `str` | Yes | Number, date, time, quantity, cost, duration, compliance result, or external-event statement. The vocabulary is **P-40**. |
+| `text` | `str` | Yes | Template-rendered |
+| `value` | `TracedValue \| None` | Yes | |
+| `basis` | `Basis` | Yes | Mandatory (FR-DOS-02) |
+| `supporting_inputs` | `list[SupportingInput]` | Yes; may be empty | Required non-empty when `basis = "derived"` (FR-API-20: `supporting_inputs` for derived values on every claim; NFR-07; AC-11). It must be on the claim itself, because `value` may be `null`. `references` are ID lists and do **not** satisfy this requirement. FR-DOS-02 also requires a derived claim's `references.trace_ids` to be non-empty. How claim-level `basis` and `supporting_inputs` relate to `value.basis` and `value.supporting_inputs` when `value` is present is **P-51**. |
+| `source` | `Source` | Yes | Record-level `source` (FR-API-20, §1.6; value for TRACE-computed claims is **C-10**) |
+| `references` | `{fact_ids, evidence_ids, quote_ids, trace_ids: list[Id]}` | Yes | Must resolve. Derived claims must reference trace entries (FR-DOS-02). |
+
+**`TraceEntry`** (FR-TRC-01)
+
+| Field | Type | Required |
+|-------|------|----------|
+| `trace_id` | `Id` | Yes |
+| `source` | `Source` | Yes; record-level source (NFR-07, AC-11); value for TRACE-computed trace entries remains **C-10** (§1.6) |
+| `output_ref` | `str` | Yes (path format **P-07**) |
+| `rule_id` | `str` | Yes (TT-xx, TC-xx, TQ-xx, GDP-xx, ranking, or selection rule; Clock IDs **C-08**) |
+| `rule_version` | `str` | Yes |
+| `inputs` | `list[SupportingInput]` | Yes |
+| `intermediate_values` | `dict[str, JSON]` | Yes; may be empty |
+
+### 10.5 Output `DossierValidation`
+
+`{valid: bool, errors: list[{code: Literal["missing_basis", "invalid_reference", "missing_trace", "estimated_unknown"] †, section: int, claim_id: Id | None, message: str}]}`. The codes are † names for the FR-DOS-02, FR-DOS-03, and FR-TRC-04 checks.
+
+### 10.6 Validation rules
+
+| Rule | Source |
+|------|--------|
+| Every material claim has a `basis` | FR-DOS-02, NFR-07 |
+| Every evidence, fact, quote, and trace reference resolves | FR-DOS-02 |
+| Every derived claim references at least one trace entry | FR-DOS-02 |
+| Every derived claim carries non-empty claim-level `supporting_inputs` | FR-API-20, NFR-07 |
+| Every run output has a trace entry; otherwise the run is invalid | FR-TRC-04 |
+| An unknown value is shown as "Unknown"; it never carries a value | FR-DOS-03 |
+| Every section is present; empty sections say "Not available" with a reason | FR-DOS-10 |
+| The recommendation equals the highest-ranked compliant candidate, or `null` | FR-DOS-04 |
+
+### 10.7 Failure behavior
+
+Validation failure is **not** an exception. `valid = false` is returned, and the orchestrator blocks `PENDING_APPROVAL` or rejects the edit and rolls back the variant, auditing the failure (FR-DOS-02, FR-WS-14).
+
+### 10.8 Example claim
+
+**Partial illustration, not schema-valid.** This example shows only the shape of a derived claim's value, basis, and references. It omits required fields from the current contract:
+
+- the claim-level `supporting_inputs` (§10.4);
+- the claim-level `source`, whose value for TRACE-computed claims is undefined (C-10, §1.6 item 6);
+- the nested `TracedValue` fields `source`, `supporting_inputs`, `basis_summary`, `null_meaning`, and `unknown_reason` (§1.3).
+
+The claim-level and value-level provenance relationship is also open (P-51). The JSON below is syntactically valid, but that does not make it a valid Pydantic instance of `MaterialClaim`.
+
+```json
+{
+  "claim_id": "clm-12", "section": 3, "kind": "quantity",
+  "text": "Unmet demand before arrival: 420 inventory units",
+  "value": {"value": 420, "unit": "inventory_units", "basis": "derived", "trace_id": "tr-33"},
+  "basis": "derived",
+  "references": {"fact_ids": ["f-opening", "f-demand"], "evidence_ids": [], "quote_ids": [], "trace_ids": ["tr-33"]}
+}
+```
+
+---
+
+## 11. Decision Orchestrator
+
+### 11.1 Responsibility
+
+Coordinates the pipeline in the order of spec §6.1. It enforces the state machine (spec §7.8), manages the decision variant, selects the recommendation, enforces dossier-version-bound approval, records simulated execution, writes the audit log, and is the only component that persists data or calls adapters (FR-ORC-01 to FR-ORC-11).
+
+### 11.2 Execution boundary
+
+Application layer. Called only by FastAPI route handlers (architecture §9.5). Each use case receives an `ExecutionContext` and returns a typed result or a `ContractError`. Persistence technology and transaction mechanism are pending (architecture ADR-05 and ADR-06). The contract requires only that all writes and audit entries of one use case commit together or not at all (FR-AUD-04, FR-ORC-09).
+
+**`ExecutionContext`** †: `{actor_id: Id | None, actor_role: Role | None, now: UtcTimestamp, id_generator}`. Actor and role come only from the server-side session (FR-AUTH-06).
+
+### 11.3 Decision record
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `decision_id` | `ClientScenarioKey` | Equals `scenario_id` (spec §7.8); client-supplied, not server-generated |
+| `state` | `DecisionState` | |
+| `analyzer` | `{analyzer_id, analyzer_version} \| None` | Set on routing |
+| `workspace_id` | `Id \| None` | Set on `DETECTED` |
+| `decision_variant_id` | `Id \| None` | |
+| `current_run_id` | `Id \| None` | Latest valid run of the decision variant |
+| `current_dossier_version` | `str \| None` | |
+| `recommended_candidate_id` | `str \| None` | |
+| `approval` † | `{candidate_id, dossier_version, approver_id, comment: str \| None, acknowledgements: list[str], approved_at} \| None` | |
+| `rejection` † | `{reason: str, rejected_by, rejected_at} \| None` | |
+| `execution` † | `{source: "simulated", executed_by, executed_at} \| None` | FR-ORC-07 |
+| `withdrawal` † | `{reason: str, withdrawn_by, withdrawn_at} \| None` | FR-SEN-16 |
+
+### 11.4 State transitions (unchanged from spec §7.8)
+
+| From | To | Guard |
+|------|----|-------|
+| `RECEIVED` | `NEEDS_CLARIFICATION` | Router or interpreter outcome |
+| `NEEDS_CLARIFICATION` | `RECEIVED` | Answers submitted |
+| `RECEIVED` | `COVERAGE_UNAVAILABLE` | Router outcome |
+| `COVERAGE_UNAVAILABLE` | `RECEIVED` | New input or reclassification |
+| `RECEIVED` | `DETECTED` | Type confirmed and exactly one supported analyzer; workspace created |
+| `DETECTED` → `ASSESSED` → `OPTIONS_GENERATED` → `COMPLIANCE_CHECKED` → `PENDING_APPROVAL` | | First valid run of the decision variant |
+| `PENDING_APPROVAL` | `APPROVED` | Approval guards (§11.6) |
+| `PENDING_APPROVAL` | `REJECTED` | Approver, non-empty reason |
+| `APPROVED` | `EXECUTED_SIMULATED` | Approver, explicit execute |
+| `RECEIVED`, `NEEDS_CLARIFICATION`, `COVERAGE_UNAVAILABLE` | `WITHDRAWN` | Authenticated user, reason |
+
+Any other transition returns `INVALID_TRANSITION` †, changes nothing, and is audited (FR-ORC-02). Later decision-variant runs in `PENDING_APPROVAL` update `current_run_id` and `current_dossier_version` without a state change. No exit exists from `DETECTED` to `COMPLIANCE_CHECKED` if a valid run never succeeds: **P-41** (architecture ADR-22).
+
+### 11.5 Recalculation pipeline (one run)
+
+1. Validate edits (Workspace).
+2. Resolve effective inputs, with bases from the Evidence Manager.
+3. Load `required_data` through the Simulated Data Adapter.
+4. Call `analyzer.run`.
+5. Call the Compliance Engine with the selected rule packs.
+6. Select the recommendation: the highest-ranked candidate whose `compliant = true`, otherwise `null` (FR-ORC-03).
+7. Build and validate the dossier.
+8. Compute `changed_outputs`.
+9. If everything is valid, persist the variant overrides, the immutable run, the decision pointers (decision variant only), and the audit entries in one commit. If anything fails, commit nothing except the audit of the failure.
+
+### 11.6 Use-case operations
+
+Endpoints are from spec §10.15 and §10.17. "Any role" means any valid session (FR-AUTH-07).
+
+| Operation | Request | Result | Role | Errors |
+|-----------|---------|--------|------|--------|
+| `submit_scenario` | `ScenarioInput` | `Scenario` + state, workspace and first run if routed | Any | `SCENARIO_INPUT_EMPTY`, `FIELD_INVALID` (422); `IDEMPOTENCY_CONFLICT` (409, same ID different content); `OPEN_DECISION_EXISTS` (409, with open decision ID) |
+| `get_scenario` | `scenario_id` | Scenario, questions, coverage report | Any | Unknown ID (**P-42**; architecture ADR-16 recommends 404) |
+| `submit_clarifications` | answers, confirmations, type confirmation | Updated scenario and state | Any | `ASSUMPTION_RATIONALE_REQUIRED`, `FIELD_INVALID` (422) |
+| `add_evidence` | `EvidenceInput` | `EvidenceRecord` | Any | §9.4 |
+| `verify_evidence` | `evidence_id` | Updated effective status; re-run if a decision-variant input links it (FR-EVD-07) | Any | §9.4 |
+| `withdraw_scenario` | `reason` | `WITHDRAWN` | Any | `INVALID_TRANSITION`; `FIELD_INVALID` for an empty reason |
+| `get_workspace` | `workspace_id` | Variants, decision variant, evaluated controls | Any | — |
+| `create_variant` | source, name | `Variant` + its run | Any | `VARIANT_LIMIT_EXCEEDED` (422) |
+| `edit_variant` | `list[InputEdit]` | New `Run` | Any | §8.5 |
+| `reset_variant` | `variant_id` | New `Run` | Any | `VARIANT_LOCKED` (409) |
+| `get_run` | `run_id` | `Run` | Any | — |
+| `compare_variants` | 2–4 IDs | `ComparisonView` | Any | `FIELD_INVALID` |
+| `set_decision_variant` | `variant_id` | New dossier version | Any (architecture ADR-32 pending) | `VARIANT_LOCKED`, `INVALID_TRANSITION` |
+| `get_decision`, `get_dossier`, `get_audit` | `decision_id` | Records | Any | — |
+| `approve` | `{candidate_id, dossier_version, comment?, acknowledgements?}` | `APPROVED` | **Approver** | See guards below |
+| `reject` | `{reason}` | `REJECTED` | **Approver** | `FIELD_INVALID` (empty reason); `INVALID_TRANSITION` |
+| `execute` | — | `EXECUTED_SIMULATED` | **Approver** | `INVALID_TRANSITION` if not `APPROVED` |
+| `list_runs`, `replay_run` | — | **Should** (FR-API-21) | Any | — |
+| `generate_explanation` | — | **Optional** (FR-API-18), non-authoritative | Any | Fallback, never an error, on LLM failure (FR-LLM-02) |
+| `health` | — | FR-API-19 fields; no secrets | None | — |
+
+**Approval guards, checked in this order (FR-ORC-04, FR-AUTH-06).** Every refusal is audited, and state is unchanged.
+
+1. Valid session → else `UNAUTHENTICATED` (401).
+2. Role `approver` → else `FORBIDDEN` (403).
+3. State `PENDING_APPROVAL` → else `INVALID_TRANSITION` (status **P-43**).
+4. The candidate belongs to the current dossier → else `CANDIDATE_NOT_IN_DOSSIER` † (status **P-43**).
+5. `dossier_version` equals `current_dossier_version` → else `STALE_DOSSIER_VERSION` (409; EC-DOS-03).
+6. Fresh server-side compliance re-evaluation with the current rule config passes → else `CANDIDATE_NOT_COMPLIANT` (403 or 422 per EC-ORC-01: **C-07**).
+7. Required acknowledgements are present → else `ACKNOWLEDGEMENT_REQUIRED` † (422).
+8. The guarded state update succeeds → else `CONCURRENT_MODIFICATION` (409; FR-ORC-09).
+
+Client-supplied compliance flags, user IDs, roles, and approver names are ignored (FR-ORC-04, FR-AUTH-06). No auto, timeout, bulk, or system-actor approval exists (FR-ORC-08).
+
+**Example request and result**
+
+```json
+{"request": {"candidate_id": "OPT-A", "dossier_version": "9f2c…", "comment": "Use stock transfer"},
+ "result": {"decision_id": "scn-insulin", "state": "APPROVED",
+            "approval": {"candidate_id": "OPT-A", "dossier_version": "9f2c…", "approver_id": "alice"}}}
+```
+
+### 11.7 Audit entry (FR-AUD-02)
+
+| Field | Type | Required |
+|-------|------|----------|
+| `audit_id` | `int` (sequential) | Yes |
+| `timestamp` | `UtcTimestamp` | Yes |
+| `decision_id` | `ClientScenarioKey \| None` | Yes; `null` for events without a decision, such as logins (architecture §8.6, Recommended) |
+| `actor` | `str` | Yes: component name or session user ID |
+| `action` | `str` | Yes. The action vocabulary is **P-44**. |
+| `previous_state`, `new_state` | `DecisionState \| None` | Yes |
+| `input_summary`, `output_summary` | `str` | Yes; never secrets (FR-AUD-05) |
+| `rule_set_version` | `str \| None` | Yes where relevant |
+| `analyzer_id`, `analyzer_version` | `str \| None` | Where relevant |
+| `variant_id`, `run_id`, `dossier_version` | `Id \| None`, `Id \| None`, `str \| None` | Where relevant |
+| `source` | `Source` | Yes |
+| `authoritative` | `bool \| None` | `false` for LLM outputs (FR-AUD-06) |
+| `model_name` | `str \| None` | For LLM outputs: the model, or `template` |
+
+An audit write failure aborts the use case: nothing is committed, and an error is returned (FR-AUD-04). There is no update or delete operation (FR-AUD-03).
+
+### 11.8 Optional LLM boundary
+
+When verified and enabled (`TRACE_LLM_ENABLED=true`), the orchestrator calls the LLM client outside the run pipeline (FR-LLM-05). Every output passes FR-LLM-08 validators before being stored or shown, is labelled non-authoritative, and is audited. Proposals become facts only through `submit_clarifications` confirmations. No endpoint triggers proposals or summaries yet: **P-45** (architecture ADR-21).
+
+---
+
+## 12. Error code catalog
+
+All codes are † (Recommended names). Statuses follow architecture §9.4.
+
+| Code | HTTP | Meaning | Source |
+|------|------|---------|--------|
+| `SCENARIO_INPUT_EMPTY` | 422 | Neither description nor structured facts | FR-SEN-01 |
+| `FIELD_INVALID` | 422 | Type, unit, range, or required-field error; names the field | FR-SEN-03, FR-WS-05, FR-CLK-02 |
+| `ASSUMPTION_RATIONALE_REQUIRED` | 422 | Assumption without rationale | FR-SEN-10 |
+| `UNKNOWN_EVIDENCE` | 422 | Link to an unknown evidence ID | FR-EVD-06 |
+| `CONTROL_DISABLED` | 422 | Edit to a disabled control | FR-WS-12 |
+| `CONTROL_UNSUPPORTED` | 422 | Edit to a deferred or unsupported control | FR-WS-11 |
+| `REQUIRED_INPUT_UNKNOWN` | 422 | Required input set to unknown in the workspace | FR-WS-13 |
+| `DELAY_TABLE_MISSING` | 422 | Capacity restriction without a capacity-delay table, or weather on an element with no weather-delay table | FR-TTC-05 |
+| `VARIANT_LIMIT_EXCEEDED` | 422 | More than 10 variants | FR-WS-02 |
+| `ACKNOWLEDGEMENT_REQUIRED` | 422 | Missing required acknowledgement (Should path) | FR-CMP-04 |
+| `DOSSIER_INVALID` | Pending (**P-43**) | Edit rejected because its dossier failed validation | FR-WS-14 |
+| `IDEMPOTENCY_CONFLICT` | 409 | Same `scenario_id`, different content | FR-SEN-14 |
+| `OPEN_DECISION_EXISTS` | 409 | Non-terminal decision exists for the shipment | FR-SEN-15 |
+| `STALE_DOSSIER_VERSION` | 409 | Approval references an old version | FR-ORC-04 |
+| `VARIANT_LOCKED` | 409 | Edit to a locked decision variant | FR-WS-15 |
+| `CONCURRENT_MODIFICATION` | 409 | Lost a race | FR-ORC-09 |
+| `INVALID_TRANSITION` | Pending (**P-43**) | Transition not in spec §7.8 | FR-ORC-02 |
+| `CANDIDATE_NOT_COMPLIANT` | 403 or 422 (**C-07**) | Non-compliant candidate | EC-ORC-01 |
+| `CANDIDATE_NOT_IN_DOSSIER` | Pending (**P-43**) | Candidate from another decision | EC-ORC-03 |
+| `UNAUTHENTICATED` | 401 | No, malformed, unknown, or expired session | FR-AUTH-06 |
+| `FORBIDDEN` | 403 | Wrong role | FR-AUTH-06 |
+| `NOT_FOUND` | 404 (architecture ADR-16, Recommended) | Unknown ID | Not specified |
+| `RULE_PACK_UNAVAILABLE` | 500 (Recommended) | Missing or invalid rule pack; fail closed | FR-CMP-02 |
+| `ANALYZER_FAILED`, `TTCE_PRECONDITION_VIOLATED`, `PLANNER_DUPLICATE_CANDIDATE_ID` | 500 (Recommended) | Contract violations; fail closed | FR-RTE-09, NFR-04 |
+| `AUDIT_WRITE_FAILED` | 500 (Recommended) | Nothing committed | FR-AUD-04 |
+
+---
+
+## 13. Pending Specification register
+
+| ID | Topic | What is missing | Recommendation (not approved) |
+|----|-------|-----------------|-------------------------------|
+| P-01 | Leg mode | Whether a leg may be `multimodal` | Legs use single modes; `multimodal` applies only to route profiles |
+| P-02 | Season and weather-condition values | Full value sets | Validate against values present in the dataset |
+| P-03 | Capacity % range | Bounds | Integer 0–100 |
+| P-04 | Currency validation | ISO list vs. pattern | Three-letter uppercase pattern for the MVP |
+| P-05 | Unknown vs. "does not occur" representation | Envelope shape | **Approved by owner:** `TracedValue` as in §1.3, including `null_meaning`. Recorded in spec §7.1 and `CLAUDE.md` §8.1. |
+| P-06 | Unit vocabulary | Unit strings for facts and values | Small fixed set: `inventory_units`, `hours`, `day`, `kg`, `celsius`, `minor_units`, `basis_points` |
+| P-07 | Output paths | Format for `changed_outputs`, `dependent_outputs`, `output_ref`, and `InputRef.path` | Dot-separated JSON paths with candidate IDs as keys |
+| P-08 | Version strings | `analyzer_version`, `clock_conventions_version`, dataset version value | Semantic strings such as `transport_disruption-v1`, `clock-v1`; dataset version from its manifest |
+| P-09 | Unmapped facts | Field to mark them | `mapping_status` |
+| P-10 | Keyword table | File structure | List of `{phrase, type, subtype}` with a version |
+| P-11 | Evidence and assumptions on intake facts | Whether `structured_facts` may carry them | Allow `evidence_ids`; assumptions via clarification only |
+| P-12 | `dataset_ref` | Structure | `{product_id, current_node, destination_node, current_route_profile_id}` |
+| P-13 | Multiple keyword matches | Representation and handling | Return all suggestions; user confirms one |
+| P-14 | Question templates | Template set and wording | One template per input type, plus conflict, type, and analyzer-choice templates |
+| P-15 | Unknown `question_id` | Error and status | `UNKNOWN_REFERENCE`, 422 |
+| P-16 | Input-schema type vocabulary | Type names | Reuse the §1.2 primitives |
+| P-17 | "One of" requirements | Representation | `required_group` |
+| P-18 | `required_data` | Request structure | List of entity type + IDs |
+| P-19 | Leg references | Stable leg identifier for excursions and overrides | 1-based leg index within the profile |
+| P-20 | Quote-to-alternative link | Field name | `profile_id` |
+| P-21 | Output ordering | Order of alternatives and candidates in outputs | Ascending by ID |
+| P-22 | Partial timelines | Shape when transit becomes unknown mid-route | Known legs filled; later legs `null`; reason given |
+| P-23 | Quote validity window | Inclusive or exclusive bounds | Inclusive both ends |
+| P-24 | Zero-quantity receipts | Valid or not | Allow 0 (non-negative per FR-CLK-02) |
+| P-25 | Supply-option compliance attributes | Field names for the nine rules | Define per rule in the rule-pack config |
+| P-26 | Candidate IDs | Derivation | `profile_id` or `option_id`; uniqueness enforced |
+| P-27 | Candidate-ID ordering | Collation | Unicode code-point order |
+| P-28 | Rule-pack config file | Structure | JSON with pack ID, version, thresholds, rule list |
+| P-29 | Rule reason codes | Vocabulary beyond `insufficient_data` | Small enum per rule plus free text |
+| P-30 | Applicable rules | Definition | All nine always apply for `gdp_cold_chain` |
+| P-31 | Workspace ID | Same as scenario ID? | Same (architecture ADR-11) |
+| P-32 | Edit addressing | Input names or control IDs | Input names |
+| P-33 | Baseline edit | Error and status | `VARIANT_LOCKED`, 409 |
+| P-34 | Web source | How to identify one for `retrieved_at` | Locator is an `http(s)` URL |
+| P-35 | Excerpt length | Limit | Character limit set in config |
+| P-36 | Verification storage | Without mutating records | Separate verification events (architecture ADR-31) |
+| P-37 | Verifying simulated evidence | Status code | 422 |
+| P-38 | Values linked only to simulated evidence | Resulting basis | `simulated` |
+| P-39 | Superseded evidence | Whether it counts toward basis | Only current records count |
+| P-40 | Material-claim kinds | Vocabulary | The spec §7.7 list as an enum |
+| P-41 | Stuck pre-approval decisions | Exit transition | Spec decision needed (architecture ADR-22) |
+| P-42 | Unknown IDs | Status | 404 (architecture ADR-16) |
+| P-43 | Status codes for invalid transition, candidate not in dossier, dossier-invalid edit | Codes | 409, 422, 422 |
+| P-44 | Audit action vocabulary | Values | One action per use case and pipeline step |
+| P-45 | LLM proposal and summary triggers | Endpoints | Defer until the LLM is verified (architecture ADR-21) |
+| P-46 | Client-supplied `scenario_id` | Format, length, and character-set constraints | — (decision needed) |
+| P-47 | Server-generated fields in `EvidenceInput` | Reject the request (422) or ignore the fields | — (decision needed) |
+| P-48 | `simulated_fixture` from clients | Whether a client may submit that `source_type` | — (decision needed) |
+| P-49 | `name: value` parsing (FR-SEN-07, Should) | Matching rules: case, whitespace, value and unit syntax | — (decision needed before FR-SEN-07 is built) |
+| P-50 | Proposed facts | `basis` before user confirmation (`key_value_parse`, `llm_proposed`) | — (decision needed) |
+| P-51 | `MaterialClaim` provenance when `value` is present | Spec §7.7 gives a claim a `basis` and references, FR-API-20 requires `supporting_inputs` on derived claims, and the claim also holds a `TracedValue` with its own `basis` and `supporting_inputs`. The sources do not say whether claim-level `basis` must equal `value.basis`, or whether claim-level `supporting_inputs` must equal, include, or may differ from `value.supporting_inputs` (e.g., a claim combining several values). | — (decision needed; both fields remain required in the meantime) |
+
+---
+
+## 14. Source conflicts
+
+These are identified, not resolved.
+
+| ID | Conflict | Where | Effect on contracts |
+|----|----------|-------|---------------------|
+| C-01 | The dossier includes run and variant IDs (section 1) and the audit history (section 10), and `dossier_version` hashes the "canonical dossier JSON". Yet reset and identical inputs must reproduce the same version. | Spec §7.7, FR-DOS-07 vs. FR-WS-06, AC-15, AC-39, EC-WS-10 | Hash scope undefined. Recommended: exclude IDs, timestamps, and section 10 (architecture ADR-09). |
+| C-02 | Dossier generated "for every run of the decision variant" vs. "in every run" | Spec §7.7 vs. FR-DOS-01; FR-WS-07 and FR-WS-14 need a dossier per variant | `Run.dossier` required or optional? Recommended: every run (architecture ADR-26). |
+| C-03 | Carrier qualification comes from a `qualified` flag in the dataset, but FR-GDP-05 places a "qualified-partner list" in the rule config | Spec §7.6 vs. FR-GDP-05 | Which input `GDP-PARTNER-01` uses is unclear |
+| C-04 | FR-TTC-05 says the pure TTCE requirement "returns HTTP 422" | FR-TTC-05 vs. FR-TTC-01, FR-TTC-02 (pure) | Validation placed at the workspace and intake boundary (architecture ADR-19) |
+| C-05 | `GDP-PARTNER-01`, `GDP-PARTNER-02`, and `GDP-TRANSIT-01` are defined for transport alternatives in the spec. `CLAUDE.md` adds supply-option meanings, but no attribute names exist. | Spec §10.8 vs. `CLAUDE.md` §6 | Supply-option attributes pending (P-25) |
+| C-06 | The spec uses the literal `unknown` for inputs and statuses and `null` for "does not occur", without a single representation | Spec §7.6, §8.1, §9.5 | **Resolved:** P-05 approved; recorded in spec §7.1 and `CLAUDE.md` §8.1 |
+| C-07 | Approving a non-compliant candidate returns "403 or 422" | EC-ORC-01 | One code must be chosen (architecture ADR-15) |
+| C-08 | Every output needs a formula or rule ID in its trace, but Stock-out Clock rules have no IDs | FR-TRC-01, FR-TRC-04 vs. spec §8 | Clock trace entries cannot be completed as specified. Recommended: add Clock rule IDs to the spec. |
+| C-09 | `rule_set_version` (FR-GDP-05) vs. rule-pack `version` (FR-CMP-01) | Spec §10.8 | Whether these are the same string is unclear |
+| C-10 | FR-API-20 and AC-11 require `source` on every record, but the `Source` values name only originating systems (`simulated`, `user_input`, `sap_hana_cloud`, `sap_genai_hub`), not TRACE itself | Spec §7.1 vs. FR-API-20, NFR-07, AC-11 | Established assignments and the unresolved categories are listed in §1.6 items 5 and 6. The `source` value for TRACE-computed and mixed-origin records is undefined; AC-11 restricts it to `simulated` or `user_input` in the MVP. Blocks final response contracts for those models, their AC-11 `source` checks, and FR-UI-14 badge behavior (§1.6 item 7); does not block engine development. |
+
+---
+
+## 15. Cross-check summary
+
+| Check | Result |
+|-------|--------|
+| Spec §6 (components, analyzer contract, routing, recalculation) | All ten components have contracts (§2–§11). The analyzer interface follows §6.4 exactly (§3.4). Routing follows §6.5 (§3.7). |
+| Spec §7 (data model) | Basis, source, facts, questions, evidence, workspace, variant, run, network entities, dossier, and states reuse spec names. Prose-only names are marked †. |
+| Spec §8 (Stock-out Clock) | Conventions, zero-versus-null rules, and receipt-aware formulas are preserved (§5). The insulin golden values in §5.7 are unchanged. |
+| Spec §9 (TTCE) | TT-00 to TT-10, TC-01 to TC-05, TQ-01 to TQ-03, statuses, units, and exclusions are preserved (§4). The TF-1 example in §4.7 matches spec §11.2. |
+| Spec §10 | FR-SEN, FR-EVD, FR-RTE, FR-TRN, FR-TTC, FR-CLK, FR-REC, FR-CMP/FR-GDP, FR-WS, FR-TRC, FR-DOS, FR-ORC, FR-AUD, FR-LLM, FR-API, and FR-AUTH are reflected in the contracts. Should and Optional items are marked. |
+| `CLAUDE.md` | The six ranking keys (§6.5), nine GDP rules (§7.5), table-validation behavior (§8.5), determinism, no fabrication, and simulated-vs-real labelling are preserved. |
+| Architecture | Orchestrator-only persistence and adapters, pure engines, analyzer composition (ADR-04), and separate compliance and dossier calls are reflected throughout. |
