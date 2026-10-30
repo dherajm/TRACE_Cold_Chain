@@ -28,3 +28,20 @@ def test_app_package_is_importable() -> None:
 def test_network_connections_are_blocked() -> None:
     with pytest.raises(NetworkAccessBlocked):
         socket.create_connection(("192.0.2.1", 80), timeout=1)
+
+
+@pytest.mark.parametrize("address", [("192.0.2.1", 80), ("127.0.0.1", 9)])
+def test_direct_socket_connects_are_blocked_even_on_loopback(address: tuple[str, int]) -> None:
+    with socket.socket() as sock:
+        with pytest.raises(NetworkAccessBlocked):
+            sock.connect(address)
+        with pytest.raises(NetworkAccessBlocked):
+            sock.connect_ex(address)
+
+
+def test_socketpair_still_works() -> None:
+    # Windows builds socket pairs over loopback; the blocker allows only that.
+    left, right = socket.socketpair()
+    with left, right:
+        left.sendall(b"x")
+        assert right.recv(1) == b"x"
