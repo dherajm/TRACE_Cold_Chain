@@ -9,6 +9,8 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+import pytest
+
 APP_DIR = Path(__file__).resolve().parents[2] / "app"
 
 DOMAIN_PACKAGES = (
@@ -114,6 +116,34 @@ def test_scan_covers_recovery_modules() -> None:
     assert {f"app.recovery.{name}" for name in ("inputs", "candidates", "evaluate", "ranking", "planner")} <= set(graph)
     # The Planner calls the Stock-out Clock as a pure library (contracts §6.2).
     assert "app.engines.stockout.clock" in graph["app.recovery.evaluate"]
+
+
+@pytest.mark.parametrize(
+    ("package", "allowed"),
+    [
+        # Architecture §16.2: interpreter, evidence, and router depend on models; the router also on the analyzers.
+        ("app.interpreter", ("app.models", "app.interpreter", "pydantic")),
+        ("app.evidence", ("app.models", "app.evidence", "pydantic")),
+        ("app.router", ("app.models", "app.router", "app.analyzers")),
+        # Analyzers may compose engines and the Planner (architecture §5.2 rule 3), never other components.
+        ("app.analyzers", ("app.models", "app.analyzers", "app.engines", "app.recovery")),
+    ],
+)
+def test_m6_packages_depend_only_on_what_the_architecture_allows(package: str, allowed: tuple[str, ...]) -> None:
+    graph = scan(APP_DIR)
+    modules = {m for m in graph if _within(m, package)}
+    assert len(modules) > 1, package
+    for module in modules:
+        for target in graph[module]:
+            assert _is_stdlib(target) or any(_within(target, a) for a in allowed), (module, target)
+
+
+def test_m6_packages_read_no_files() -> None:
+    # Keyword tables and evidence come in as parsed data; the orchestrator does the I/O.
+    graph = scan(APP_DIR)
+    for module, imported in graph.items():
+        if any(_within(module, p) for p in ("app.interpreter", "app.evidence", "app.router", "app.analyzers")):
+            assert not any(_within(t, m) for t in imported for m in ("pathlib", "io", "os", "json", "open")), module
 
 
 def test_compliance_imports_only_models_and_the_standard_library() -> None:

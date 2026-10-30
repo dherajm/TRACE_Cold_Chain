@@ -1,0 +1,11 @@
+{
+  "version": "keyword_table_v1",
+  "entries": [
+    {"phrase": "Red Sea", "type": "transport_disruption", "subtype": "route_disruption"},
+    {"phrase": "Suez", "type": "transport_disruption", "subtype": "route_disruption"},
+    {"phrase": "reroute", "type": "transport_disruption", "subtype": "route_disruption"},
+    {"phrase": "port strike", "type": "transport_disruption", "subtype": "port_disruption"},
+    {"phrase": "tariff", "type": "tariff_change", "subtype": null},
+    {"phrase": "duty", "type": "tariff_change", "subtype": null}
+  ]
+}
