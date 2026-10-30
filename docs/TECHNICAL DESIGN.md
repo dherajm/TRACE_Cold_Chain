@@ -31,7 +31,7 @@ Function and class names are proposals. The contracts allow interface names to c
 | Web framework | FastAPI, served by uvicorn (one worker) | FastAPI/uvicorn confirmed; one worker is the TD-selected implementation of architecture ADR-08 (Recommended), not a source-confirmed requirement |
 | Models and validation | Pydantic (v2 API) | Confirmed (spec §6.2) |
 | Persistence | SQLite through Python's standard-library `sqlite3` | TD decision; architecture ADR-05 to ADR-07 remain **Recommended, pending owner approval** |
-| Backend tests | pytest; FastAPI `TestClient` (needs the `httpx` test dependency) | Confirmed (pytest); `httpx` is a TD decision |
+| Backend tests | pytest; FastAPI `TestClient` (needs the `httpx2` test dependency; Starlette deprecates `httpx` for `TestClient`) | Confirmed (pytest); `httpx2` is a TD decision |
 | Frontend | React + TypeScript, built with Vite | Confirmed (`CLAUDE.md` §11) |
 | Frontend tests | Vitest for logic only | Owner approval (architecture ADR-24) |
 | Source control | GitHub | Confirmed |
@@ -86,7 +86,7 @@ trace/
 │   └── TECHNICAL_DESIGN.md
 ├── backend/
 │   ├── requirements.txt                   # runtime: fastapi, uvicorn, pydantic
-│   ├── requirements-dev.txt               # [addition] pytest, httpx
+│   ├── requirements-dev.txt               # [addition] pytest, httpx2
 │   ├── pytest.ini                         # [addition] markers: integration, genai_live
 │   ├── app/
 │   │   ├── main.py                        # create_app(): middleware, routers, startup checks
