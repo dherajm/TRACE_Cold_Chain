@@ -1,13 +1,14 @@
 """Dossier validation (AGENT_CONTRACTS.md §10.5, §10.6; FR-DOS-02 to FR-DOS-04, FR-DOS-10).
 
 `DossierValidation` and its error entries carry no `source` field, so they are
-final contract models. The claim-level checks that fill them (missing basis,
-unresolved references, missing trace, estimated unknown) need `MaterialClaim`,
-which waits on C-10 and P-51.
+final contract models. Two checks are implemented: sections (`missing_section`,
+FR-DOS-10) and the recommendation (`invalid_recommendation`, FR-DOS-04), both
+owner-approved codes. The claim-level checks (`missing_basis`,
+`invalid_reference`, `missing_trace`, `estimated_unknown`) need `MaterialClaim`,
+which waits on C-10 and P-51. Trace coverage lives in `app.traces.builder`; the
+orchestrator maps its gaps to `missing_trace`.
 
-The two checks implemented here have no error code in the §10.5 vocabulary,
-so they return private findings tagged with their requirement ID instead of
-invented codes. Validation failure is never an exception (contracts §10.7).
+Validation failure is never an exception (contracts §10.7).
 """
 
 from collections.abc import Collection, Sequence
@@ -19,13 +20,27 @@ from pydantic import Field, Strict, model_validator
 from app.models.common import ContractModel, Id
 
 SECTION_NUMBERS = tuple(range(1, 11))  # spec §7.7: ten ordered sections
+RECOMMENDATION_SECTION = 6  # spec §7.7: recommendation and rationale
 
 
 class DossierValidationError(ContractModel):
-    code: Literal["missing_basis", "invalid_reference", "missing_trace", "estimated_unknown"]
+    code: Literal[
+        "missing_basis",
+        "invalid_reference",
+        "missing_trace",
+        "estimated_unknown",
+        "missing_section",
+        "invalid_recommendation",
+    ]
     section: Annotated[int, Strict(), Field(ge=1, le=10)]
     claim_id: Id | None
     message: str
+
+    @model_validator(mode="after")
+    def _section_level_errors_have_no_claim(self) -> Self:
+        if self.code in ("missing_section", "invalid_recommendation") and self.claim_id is not None:
+            raise ValueError(f"{self.code} is a section-level error; claim_id must be null")
+        return self
 
 
 class DossierValidation(ContractModel):
@@ -40,31 +55,36 @@ class DossierValidation(ContractModel):
 
 
 @dataclass(frozen=True)
-class _Finding:
-    requirement: str  # e.g. "FR-DOS-10"; no §10.5 code exists for these checks
-    subject: str
-    message: str
-
-
-@dataclass(frozen=True)
 class _SectionSummary:
     number: int
     available: bool
     not_available_reason: str | None
 
 
-def _check_sections(sections: Sequence[_SectionSummary]) -> list[_Finding]:
-    """FR-DOS-10, spec §7.7: all ten sections, in order; an unavailable section gives a reason."""
-    findings = []
-    numbers = tuple(section.number for section in sections)
-    if numbers != SECTION_NUMBERS:
-        findings.append(_Finding("FR-DOS-10", "sections", f"expected sections 1-10 in order, got {list(numbers)}"))
-    for section in sections:
-        if not section.available and not (section.not_available_reason or "").strip():
-            findings.append(
-                _Finding("FR-DOS-10", f"section {section.number}", "an unavailable section must give a reason")
-            )
-    return findings
+def _section_error(section: int, message: str) -> DossierValidationError:
+    return DossierValidationError(code="missing_section", section=section, claim_id=None, message=message)
+
+
+def _check_sections(sections: Sequence[_SectionSummary]) -> list[DossierValidationError]:
+    """FR-DOS-10, spec §7.7: sections 1-10 in order; an unavailable section gives a reason.
+
+    Each faulty position is reported against the section number expected there;
+    sections beyond ten are reported against section 10.
+    """
+    errors = []
+    for position, expected in enumerate(SECTION_NUMBERS):
+        if position >= len(sections):
+            errors.append(_section_error(expected, f"section {expected} is missing"))
+            continue
+        section = sections[position]
+        if section.number != expected:
+            errors.append(_section_error(expected, f"expected section {expected} here, found section {section.number}"))
+        elif not section.available and not (section.not_available_reason or "").strip():
+            errors.append(_section_error(expected, f"section {expected} is unavailable without a reason"))
+    if len(sections) > len(SECTION_NUMBERS):
+        extra = [section.number for section in sections[len(SECTION_NUMBERS):]]
+        errors.append(_section_error(SECTION_NUMBERS[-1], f"unexpected sections after section 10: {extra}"))
+    return errors
 
 
 def _expected_recommendation(ranked_candidate_ids: Sequence[str], compliant_ids: Collection[str]) -> str | None:
@@ -72,19 +92,36 @@ def _expected_recommendation(ranked_candidate_ids: Sequence[str], compliant_ids:
     return next((candidate for candidate in ranked_candidate_ids if candidate in compliant_ids), None)
 
 
+def _recommendation_error(message: str) -> DossierValidationError:
+    return DossierValidationError(
+        code="invalid_recommendation", section=RECOMMENDATION_SECTION, claim_id=None, message=message
+    )
+
+
 def _check_recommendation(
     recommended_candidate_id: str | None, ranked_candidate_ids: Sequence[str], compliant_ids: Collection[str]
-) -> list[_Finding]:
+) -> list[DossierValidationError]:
     """FR-DOS-04. `ranked_candidate_ids` is in rank order and excludes unranked candidates (unknown arrival)."""
     if len(set(ranked_candidate_ids)) != len(ranked_candidate_ids):
-        return [_Finding("FR-DOS-04", "ranking", "ranked candidate IDs must be unique")]
+        return [_recommendation_error("ranked candidate IDs must be unique")]
     expected = _expected_recommendation(ranked_candidate_ids, compliant_ids)
     if recommended_candidate_id != expected:
         return [
-            _Finding(
-                "FR-DOS-04",
-                "recommendation",
-                f"recommended {recommended_candidate_id!r}, but the highest-ranked compliant candidate is {expected!r}",
+            _recommendation_error(
+                f"recommended {recommended_candidate_id!r}, but the highest-ranked compliant candidate is {expected!r}"
             )
         ]
     return []
+
+
+def validate_dossier_structure(
+    sections: Sequence[_SectionSummary],
+    recommended_candidate_id: str | None,
+    ranked_candidate_ids: Sequence[str],
+    compliant_ids: Collection[str],
+) -> DossierValidation:
+    """Run the section and recommendation checks; claim-level checks are added with `MaterialClaim`."""
+    errors = _check_sections(sections) + _check_recommendation(
+        recommended_candidate_id, ranked_candidate_ids, compliant_ids
+    )
+    return DossierValidation(valid=not errors, errors=errors)

@@ -1189,7 +1189,12 @@ Section 8 must list:
 
 ### 10.5 Output `DossierValidation`
 
-`{valid: bool, errors: list[{code: Literal["missing_basis", "invalid_reference", "missing_trace", "estimated_unknown"] †, section: int, claim_id: Id | None, message: str}]}`. The codes are † names for the FR-DOS-02, FR-DOS-03, and FR-TRC-04 checks.
+`{valid: bool, errors: list[{code: Literal["missing_basis", "invalid_reference", "missing_trace", "estimated_unknown", "missing_section", "invalid_recommendation"] †, section: int, claim_id: Id | None, message: str}]}`.
+
+- The first four codes are † names for the FR-DOS-02, FR-DOS-03, and FR-TRC-04 checks.
+- **`missing_section`** (FR-DOS-10) and **`invalid_recommendation`** (FR-DOS-04) were **approved by the project owner on 2026-10-31**, so every §10.6 rule has a code.
+- `valid` is `false` exactly when `errors` is non-empty.
+- Section-level errors (`missing_section`, `invalid_recommendation`) have `claim_id = null`. A `missing_section` error names the section number expected at the faulty position. A count beyond ten is reported against section 10. `invalid_recommendation` is reported against section 6 (recommendation and rationale, spec §7.7).
 
 ### 10.6 Validation rules
 
@@ -1201,8 +1206,8 @@ Section 8 must list:
 | Every derived claim carries non-empty claim-level `supporting_inputs` | FR-API-20, NFR-07 |
 | Every run output has a trace entry; otherwise the run is invalid | FR-TRC-04 |
 | An unknown value is shown as "Unknown"; it never carries a value | FR-DOS-03 |
-| Every section is present; empty sections say "Not available" with a reason | FR-DOS-10 |
-| The recommendation equals the highest-ranked compliant candidate, or `null` | FR-DOS-04 |
+| Every section is present; empty sections say "Not available" with a reason (`missing_section`) | FR-DOS-10 |
+| The recommendation equals the highest-ranked compliant candidate, or `null` (`invalid_recommendation`) | FR-DOS-04 |
 
 ### 10.7 Failure behavior
 
