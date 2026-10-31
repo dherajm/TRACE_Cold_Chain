@@ -16,7 +16,7 @@ the threshold config, and both are recorded (C-09, owner-approved).
 Only the numerical kernel is implemented. The contract-facing
 `evaluate(ComplianceRequest) -> list[ComplianceResult]` is not: its outputs
 need a `source` assignment for TRACE-computed values (C-10). Supply options
-are not evaluated until their compliance attribute names exist (P-25, C-05).
+are evaluated through an adapter view of a subject (D1, `app.compliance.boundary`).
 """
 
 from collections.abc import Mapping, Sequence
@@ -162,6 +162,10 @@ def _check_subject(subject: _TransportSubject) -> None:
              f"{where}: legs must be numbered 1, 2, … in order")
     _require(_optional_bool(subject.shipment_released) and _optional_bool(subject.shipment_batch_traceable),
              f"{where}: shipment flags must be booleans")
+    _require(all(party is None or _optional_bool(party.qualified) for _, party in subject.parties),
+             f"{where}: a party's qualification must be a boolean")
+    _require(all(site is None or _optional_bool(site.gdp_authorized) for _, site in subject.sites),
+             f"{where}: a site's GDP authorization must be a boolean")
     tcus: dict[str, object] = {}
     for leg in subject.legs:
         at = f"{where} leg {leg.leg_index}"

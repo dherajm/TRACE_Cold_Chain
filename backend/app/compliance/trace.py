@@ -19,6 +19,14 @@ Each GDP rule result lists the data its rule reads on the code path taken
 - STATUS-01 and TRACE-01: the shipment's release and traceability flags.
 
 A rule on an alternative with no legs reads the route profile's empty leg list.
+
+For a supply option (D1, D2), each rule reads its own record by path under
+`/compliance`: the TCU (or the null TCU) and the fields its rule checks, the
+expected ambient when the TCU's ambient range is known, the excursions, the
+carrier and, for alternate_supplier and expedite, the supplier (PARTNER-01), the
+transferring site of a stock transfer and the receiving site (PARTNER-02), the
+declared TCU usage hours and, when known, the TCU's validated duration
+(TRANSIT-01), and the release and traceability flags.
 Thresholds are `config` inputs identified by the pack's `rule_set_version` (C-09),
 each with its path and the exact value read; config is excluded from source
 propagation. CMP-AGG-01 reads every rule result and the regulatory profile that
@@ -45,8 +53,9 @@ from app.compliance.gdp_rules import (
     GDP_TRANSIT_01,
 )
 from app.compliance.rules import CMP_AGG_01, COMPLIANCE_ENGINE_VERSION
-from app.models.common import Basis, json_pointer
+from app.models.common import Basis, OptionType, json_pointer
 from app.models.compliance import ComplianceRequest, ComplianceSubject
+from app.models.supply import SupplyOption
 from app.models.provenance import InputRef, SupportingInput
 from app.models.traces import Inputs, TraceDraft, trace_id_for
 
@@ -135,19 +144,66 @@ def rule_inputs(rule: str, request: ComplianceRequest, subject: ComplianceSubjec
     return inputs
 
 
+def _nested(inputs: Inputs, option: SupplyOption, name: str, *fields: str) -> Inputs:
+    """Read `/compliance/<name>/<field>` for each field, or `/compliance/<name>` itself when it is null."""
+    if getattr(option.compliance, name) is None:
+        return inputs.field(option, "compliance", name)
+    for field in fields:
+        inputs.field(option, "compliance", name, field)
+    return inputs
+
+
+def supply_rule_inputs(rule: str, request: ComplianceRequest, option: SupplyOption) -> Inputs:
+    """What each rule reads from a supply option's record (D1, D2)."""
+    data, inputs = option.compliance, Inputs(rule)
+    if rule == GDP_STATUS_01:
+        return inputs.field(option, "compliance", "released")
+    if rule == GDP_TRACE_01:
+        return inputs.field(option, "compliance", "batch_traceable")
+    if rule == GDP_TEMP_02:
+        return thresholds(inputs.field(option, "compliance", "excursions"), request, "freezing_max_c")
+    if rule == GDP_TEMP_01:
+        return thresholds(_nested(inputs, option, "tcu", "product_min_c", "product_max_c"), request,
+                          "product_min_c", "product_max_c")
+    if rule == GDP_TEMP_03:
+        return _nested(inputs, option, "tcu", "monitoring")
+    if rule == GDP_TEMP_04:
+        _nested(inputs, option, "tcu", "ambient_min_c", "ambient_max_c")
+        if data.tcu is not None and data.tcu.ambient_min_c is not None and data.tcu.ambient_max_c is not None:
+            inputs.field(option, "compliance", "expected_ambient_min_c").field(option, "compliance", "expected_ambient_max_c")
+        return thresholds(inputs.field(option, "compliance", "excursions"), request, "product_min_c", "product_max_c")
+    if rule == GDP_PARTNER_01:
+        _nested(inputs, option, "carrier", "qualified")
+        if option.option_type != OptionType.STOCK_TRANSFER:
+            _nested(inputs, option, "supplier", "qualified")
+        return inputs
+    if rule == GDP_PARTNER_02:
+        if option.option_type == OptionType.STOCK_TRANSFER:
+            _nested(inputs, option, "source_site", "gdp_authorized")
+        return _nested(inputs, option, "receiving_site", "gdp_authorized")
+    if rule == GDP_TRANSIT_01:
+        inputs.field(option, "compliance", "declared_tcu_usage_hours")
+        if data.declared_tcu_usage_hours is not None:
+            _nested(inputs, option, "tcu", "validated_duration_hours")
+        return inputs
+    raise ComplianceTraceError(f"rule {rule} has no supply-option reads")
+
+
 def compliance_trace_drafts(
     request: ComplianceRequest, results: tuple[_ComplianceResult, ...], *, prefix: str, ttce_prefix: str,
 ) -> list[TraceDraft]:
     """Drafts for every rule result and the aggregate of every candidate, in candidate-ID order."""
     subjects = {subject.candidate_id: subject for subject in request.candidates}
+    options = {option.option_id: option for option in request.supply_options}
     version = request.rule_pack_config.rule_pack_version
     drafts: list[TraceDraft] = []
     for result in results:
-        subject = subjects[result.candidate_id]
+        cid = result.candidate_id
         aggregate = Inputs(CMP_AGG_01).value(request.regulatory_profile)
         for rule_result in result.rule_results:
-            pointer = prefix + json_pointer(result.candidate_id, "rule_results", rule_result.rule_id)
-            inputs = rule_inputs(rule_result.rule_id, request, subject, ttce_prefix)
+            pointer = prefix + json_pointer(cid, "rule_results", rule_result.rule_id)
+            inputs = (supply_rule_inputs(rule_result.rule_id, request, options[cid]) if cid in options
+                      else rule_inputs(rule_result.rule_id, request, subjects[cid], ttce_prefix))
             drafts.append(TraceDraft(output_ref=pointer, rule_id=rule_result.rule_id, rule_version=version,
                                      inputs=inputs.items(), intermediate_values={"rule_set_version": result.rule_set_version}))
             value: Any = {"passed": rule_result.passed, "reason": rule_result.reason}

@@ -8,8 +8,11 @@ boundary (Technical Design §5.3).
 `None` marks a value the rule needs but the inputs lack; the rule then fails
 with reason `insufficient_data` (FR-GDP-04).
 
-Only transport-alternative subjects exist. Supply options are not evaluated
-until their compliance attribute names are defined (P-25, C-05).
+Transport alternatives are subjects directly. A supply option is evaluated
+through an adapter view of the same subject (owner decision D1, 2026-11-01):
+its one movement is one leg, and the parties and sites D2 adds are `parties`
+(read by GDP-PARTNER-01, like carriers) and `sites` (read by GDP-PARTNER-02,
+regardless of handling hours). Transport subjects leave both empty.
 """
 
 from dataclasses import dataclass
@@ -68,3 +71,5 @@ class _TransportSubject:
     excursions: tuple[_Excursion, ...]  # shipment-level, and those declared on this alternative's legs
     shipment_released: bool | None
     shipment_batch_traceable: bool | None
+    parties: tuple[tuple[str, _Carrier | None], ...] = ()  # (label, party): a supply option's supplier (D2)
+    sites: tuple[tuple[str, _Node | None], ...] = ()  # (label, site): a supply option's sites (D2)

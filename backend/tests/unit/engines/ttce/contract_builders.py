@@ -80,6 +80,7 @@ def lift(request: _TtceRequest, sources: Mapping[str, Source] | None = None) -> 
                 "change_fee": iv(p.change_fee, "profile_parameter", pid, "/change_fee", p.change_fee_basis)}
 
     shipment = request.shipment
+    assert shipment is not None, "a route plan carries its shipment (D3); use UNKNOWN values for an unknown one"
     data: dict[str, Any] = {
         "ready_day": iv(request.ready_day, "fact", "f-ready_day"),
         "current_node": iv(request.current_node, "fact", "f-current_node"),
@@ -102,7 +103,7 @@ def lift(request: _TtceRequest, sources: Mapping[str, Source] | None = None) -> 
              "start_day": iv(c.start_day, "fact", f"weather-{i}", "/start_day"),
              "duration_days": iv(c.duration_days, "fact", f"weather-{i}", "/duration_days")}
             for i, c in enumerate(request.weather_conditions)],
-        "shipment": None if shipment is None else {
+        "shipment": {
             "quantity": iv(shipment.quantity, "fact", "f-shipment", "/quantity"),
             "packaging_profile": iv(UNKNOWN if shipment.packaging_profile == UNKNOWN else {
                 "units_per_pallet": shipment.packaging_profile.units_per_pallet,  # type: ignore[union-attr]

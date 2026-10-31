@@ -20,9 +20,12 @@ reference to a derived input (an alias of its SEN-DER-01 output). A derived fact
 is never read by its fact ID. Both a current plan and a direct arrival is a
 conflict for the clarification loop (FR-SEN-11, EC-SEN-15), refused here.
 
-Restrictions kept: no transport candidates (no route plan) blocks the Planner's
-outputs (D-E2, `PlannerOutputBlocked`); supply options wait on P-25 / C-05; a
-request without a shipment blocks cost (D-E2, `TtceOutputBlocked`).
+Candidates are the TTCE's alternatives and the declared supply options (D1).
+The declared supply-option list is an input of its own, so a run with no route
+plan and an explicitly empty list is a `no_candidates` result, not an error
+(D4, EC-REC-01). Supply options are evaluated at the current plan's A, read
+exactly as the baseline Clock reads it. A route plan always carries its
+shipment, whose values may be "unknown" (D3).
 """
 
 from collections import Counter
@@ -42,10 +45,11 @@ from app.engines.ttce.trace import ttce_trace_drafts
 from app.models.common import Basis, ContractModel, Source
 from app.models.inventory import ClockReceipt, ClockRequest, InventoryImpact, UnknownInventoryImpact
 from app.models.output_layout import baseline_impact
-from app.models.provenance import InputValue, SupportingInput, TracedValue
+from app.models.provenance import InputRef, InputValue, SupportingInput, TracedValue
 from app.models.recovery import PlannerRequest
 from app.models.run_outputs import NO_ROUTE_PLAN_NOTE, AnalyzerRunOutput, RulePackSelection
-from app.models.traces import TraceDraft, TraceEntry, echo_from
+from app.models.supply import SupplyOption
+from app.models.traces import TraceDraft, TraceEntry, echo_from, trace_id_for
 from app.models.transport import TransportEstimate, TtceResult
 from app.models.ttce_request import TtceRequest
 from app.models.versions import VersionSet
@@ -73,6 +77,8 @@ class TransportRunInputs(ContractModel):
     daily_demand: InputValue[Any]
     safety_stock: InputValue[Any]
     scheduled_receipts: list[ClockReceipt]
+    supply_option_list: InputValue[list[str]]  # the declared option IDs; an explicit empty list is a fact (D4)
+    supply_options: list[SupplyOption]  # one record per declared option (D1)
     rule_pack_selection: list[RulePackSelection]
     versions: VersionSet
 
@@ -130,8 +136,10 @@ def run_transport(inputs: TransportRunInputs, *, prior: Sequence[TraceDraft], pr
     planner_request = PlannerRequest(
         baseline_arrival=arrival, opening_inventory=inputs.opening_inventory, daily_demand=inputs.daily_demand,
         safety_stock=inputs.safety_stock, scheduled_receipts=inputs.scheduled_receipts,
-        transport_estimates=list(transport.alternatives.values()) if transport else [])
+        transport_estimates=list(transport.alternatives.values()) if transport else [],
+        supply_option_list=inputs.supply_option_list, supply_options=inputs.supply_options)
     sources.update(planner_input_sources(planner_request))
+    read_a = _arrival_read(current, inputs.direct_arrival, layout) if inputs.supply_options else None
 
     clock = _baseline_clock(planner_request, current, inputs.direct_arrival, layout)
     clock_kernel = None
@@ -145,10 +153,10 @@ def run_transport(inputs: TransportRunInputs, *, prior: Sequence[TraceDraft], pr
     planner_kernel = run_planner_request(planner_request)
     profiles = {p.profile_id: p for p in inputs.transport.route_profiles} if inputs.transport else {}
     drafts += planner_trace_drafts(planner_request, planner_kernel, profiles, prefix=RECOVERY_PREFIX,
-                                   ttce_prefix=TRANSPORT_PREFIX)  # no candidates: PlannerOutputBlocked (D-E2)
+                                   ttce_prefix=TRANSPORT_PREFIX, arrival=read_a)
     entries = build([*prior, *drafts], sources)
     recovery = planner_result(planner_request, planner_kernel, entries, sources, prefix=RECOVERY_PREFIX,
-                              ttce_prefix=TRANSPORT_PREFIX)
+                              ttce_prefix=TRANSPORT_PREFIX, arrival=read_a)
     impact: InventoryImpact | UnknownInventoryImpact
     if clock is not None and clock_kernel is not None:
         impact = inventory_impact(clock, clock_kernel, entries, prefix=baseline_impact())
@@ -159,6 +167,21 @@ def run_transport(inputs: TransportRunInputs, *, prior: Sequence[TraceDraft], pr
         baseline_arrival=arrival, baseline_impact=impact, recovery=recovery,
         rule_pack_selection=inputs.rule_pack_selection, versions=inputs.versions)
     return TransportRun(output, tuple(drafts), {k: v for k, v in sources.items() if k not in prior_sources})
+
+
+def _arrival_read(current: TransportEstimate | None, direct: "InputValue[Any] | None", layout: Layout) -> "InputValue[Any]":
+    """How the current plan's A is read, for supply options: as the baseline Clock reads it, "unknown" included."""
+    if current is None:
+        assert direct is not None
+        return direct
+    arrival = current.arrival_day
+    if arrival.trace_id is None:
+        raise TransportRunError("the current plan was never estimated (excluded), so supply options have no Day A")
+    pointer = layout.alternative(current.profile_id, "arrival_day")
+    return InputValue(value="unknown" if arrival.value is None else arrival.value, basis=arrival.basis,
+                      source=arrival.source, ref=InputRef(kind="run_output", id=trace_id_for(pointer), path=pointer),
+                      supporting_inputs=list(arrival.supporting_inputs), assumption_kind=None, rationale=None,
+                      evidence_ids=[])
 
 
 def _baseline_clock(request: PlannerRequest, current: TransportEstimate | None, direct: "InputValue[Any] | None",

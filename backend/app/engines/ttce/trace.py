@@ -61,10 +61,6 @@ STEPS = (TT_01, TT_02, TT_03, TT_05, TT_06)  # walk order within a leg, without 
 QUOTE_RULE = {"used": TQ_01, "expired_not_used": TQ_02, "used_validity_unknown": TQ_03}
 
 
-class TtceOutputBlocked(ValueError):
-    """An output cannot be represented until an open owner decision is made; nothing is invented."""
-
-
 def version_of(rule_id: str) -> str:
     return {"TT": TTCE_TIME_VERSION, "TC": TTCE_COST_VERSION, "TQ": TTCE_QUOTE_VERSION}[rule_id[:2]]
 
@@ -281,11 +277,7 @@ class _AlternativeMapper:
             inputs = self.read(Inputs(TQ_01), self.at("quote_usage")).value(quote.total_amount)
             self.emit(self.at("cost", "total"), inputs, e.cost.total, basis=quote.basis, currency=e.cost.currency)
             return
-        shipment = self.request.shipment
-        if shipment is None:
-            raise TtceOutputBlocked(
-                f"{self.profile.profile_id}: the request has no shipment, so the charge quantities read no data input "
-                "and their source cannot be determined (D-E2 open)")
+        shipment = self.request.shipment  # always given with a route plan; an unknown value is cited as read (D3)
         quantities = e.cost.charge_quantities
         known = quantities is not None
         pallets = self.at("cost", "charge_quantities", "pallets")

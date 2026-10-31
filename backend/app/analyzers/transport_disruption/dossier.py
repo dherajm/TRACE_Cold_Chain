@@ -5,27 +5,31 @@ One claim per atomic value (P-51), each carrying the value and its provenance:
 - section 3: the current plan's arrival and every metric of the baseline
   inventory impact, or one "Unknown" claim naming why the impact is unknown;
 - section 4: for each transport alternative, its transit hours, arrival day and
-  hour, cost total, and each applied cost line; for each candidate, its
-  resulting unmet demand, stock-out and breach days, and its rank.
+  hour, cost total, and each applied cost line; for each supply option, its
+  quantity, arrival day, and cost, echoed from its record (D1; a user-entered
+  or scenario-fact option only: an adapter `profile_parameter` option has no
+  claim reference kind, so its dossier is blocked until that is decided); for each
+  candidate, its resulting unmet demand, stock-out and breach days, and its rank.
 
 A value that is not applicable (an excluded alternative) is not a material
 claim: section 4 shows its status and reason instead. Aliases are claimed once,
-at the TTCE or Clock value they repeat. Supply-option claims wait on P-25/C-05.
+at the TTCE or Clock value they repeat.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from app.analyzers.transport_disruption.schema import INPUT_SCHEMA
-from app.models.common import Basis, ClaimKind
+from app.models.common import Basis, CandidateKind, ClaimKind
 from app.models.dossier import MaterialClaim
-from app.models.dossier_document import ClosureResolver, describe, output_claim, statement_claim, value_claim
+from app.models.dossier_document import ClosureResolver, DossierBlocked, describe, output_claim, statement_claim, value_claim
 from app.models.inventory import InventoryImpact, UnknownInventoryImpact
 from app.models.output_layout import candidate
-from app.models.provenance import TracedValue
+from app.models.provenance import InputRef, TracedValue
 from app.models.recovery import PlannerResult
 from app.models.routing import InputSchemaField
-from app.models.traces import TraceEntry
+from app.models.supply import SupplyOption
+from app.models.traces import TraceEntry, echo_from
 from app.models.transport import TtceResult
 
 IMPACT_FIELDS: tuple[tuple[str, ClaimKind, str], ...] = (
@@ -80,6 +84,7 @@ def _claimable(value: "TracedValue[Any]") -> bool:
 def transport_dossier_claims(
     *, baseline_arrival: "TracedValue[Any]", baseline_impact: InventoryImpact | UnknownInventoryImpact,
     transport: TtceResult | None, recovery: PlannerResult, entries: Mapping[str, TraceEntry], resolve: ClosureResolver,
+    supply_options: Sequence[SupplyOption] = (),
 ) -> list[MaterialClaim]:
     claims = [value_claim(section=3, kind=ClaimKind.DATE, key="baseline_arrival",
                           text=f"Current-plan arrival: {describe(baseline_arrival)}", value=baseline_arrival, resolve=resolve)]
@@ -109,7 +114,21 @@ def transport_dossier_claims(
                 claims.append(value_claim(section=4, kind=kind, key=f"{pid}/{field}",
                                           text=f"{pid} {label}: {describe(value)}", value=value, resolve=resolve))
 
+    options = {option.option_id: option for option in supply_options}
     for cid, evaluation in sorted(recovery.candidates.items()):
+        if evaluation.candidate_kind == CandidateKind.SUPPLY_OPTION:
+            option = options[cid]
+            if option.ref.kind != "fact":
+                raise DossierBlocked(
+                    f"{cid}: an adapter supply option's values are read from a profile_parameter, which no claim "
+                    "reference kind cites (D1 keeps ClaimReferences unchanged); an owner decision is needed")
+            quantity = echo_from(InputRef(kind=option.ref.kind, id=option.ref.id, path="/quantity"), value=option.quantity,
+                                 unit="inventory_units", basis=option.basis, source=option.source)
+            for field, kind, label, value in (("quantity", ClaimKind.QUANTITY, "quantity", quantity),
+                                              ("arrival_day", ClaimKind.DATE, "arrival day", evaluation.arrival_day),
+                                              ("cost", ClaimKind.COST, "cost", evaluation.cost)):
+                claims.append(value_claim(section=4, kind=kind, key=f"{cid}/{field}",
+                                          text=f"{cid} {label}: {describe(value)}", value=value, resolve=resolve))
         for field, kind, label in (("resulting_total_unmet_demand", ClaimKind.QUANTITY, "unmet demand before arrival"),
                                    ("resulting_stockout_day", ClaimKind.DATE, "stock-out day"),
                                    ("resulting_breach_day", ClaimKind.DATE, "safety-stock breach day")):

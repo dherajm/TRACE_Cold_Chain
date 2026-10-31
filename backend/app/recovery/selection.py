@@ -6,16 +6,21 @@ changes a rank; the approver may still choose any compliant candidate.
 
 The draft reads every candidate's rank (which decides the order, and which
 candidates are eligible) and the `compliant` of each ranked candidate checked,
-in rank order, up to and including the one selected. The caller supplies the
-output pointer, because the recommendation sits at the top of the run outputs.
+in rank order, up to and including the one selected. With no candidates at all
+(EC-REC-01), the `null` recommendation reads what made the candidate set empty:
+the declared supply-option list, an input of its own (D4), given by the caller
+as `empty_cause`. The caller supplies the output pointer, because the
+recommendation sits at the top of the run outputs.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from app.models.common import json_pointer
 from app.models.compliance import ComplianceResult
+from app.models.provenance import InputValue, SupportingInput
 from app.models.recovery import PlannerResult
-from app.models.traces import Inputs, TraceDraft
+from app.models.traces import Inputs, TraceDraft, value_of
 from app.recovery.rules import RECOVERY_PLANNER_VERSION, REC_SELECT_01
 
 
@@ -37,12 +42,21 @@ def select_recommendation(planner: PlannerResult, compliance: Mapping[str, Compl
     return None
 
 
+def no_candidates_cause(listed: "InputValue[Any]") -> list[SupportingInput]:
+    """The read of the declared supply-option list (`PlannerRequest.supply_option_list`), a fact (D4)."""
+    return [SupportingInput(ref=listed.ref, basis=listed.basis, value=value_of(listed), rule_ids=[])]
+
+
 def recommendation_draft(
     planner: PlannerResult, compliance: Mapping[str, ComplianceResult], *, planner_prefix: str,
-    compliance_prefix: str, output_ref: str,
+    compliance_prefix: str, output_ref: str, empty_cause: Sequence[SupportingInput] = (),
 ) -> tuple[TraceDraft, str | None]:
     selected = select_recommendation(planner, compliance)
+    if not planner.candidates and not empty_cause:
+        raise SelectionError("with no candidates the null recommendation must cite what made the set empty (D4)")
     inputs = Inputs(REC_SELECT_01)
+    if not planner.candidates:
+        inputs.extend(empty_cause)
     for candidate_id, candidate in sorted(planner.candidates.items()):
         inputs.output(planner_prefix + json_pointer("candidates", candidate_id, "rank"), candidate.rank)
     checked: list[str] = []

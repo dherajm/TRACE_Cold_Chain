@@ -200,7 +200,7 @@ class TtceRequest(ContractModel):
     segments: list[NetworkElement]
     disruptions: list[Disruption]
     weather_conditions: list[WeatherCondition]
-    shipment: Shipment | None
+    shipment: Shipment  # required with a route plan; its values may be "unknown" (D3, owner decision 2026-11-01)
     quotes: list[Quote]
     analysis_start_date: str | None  # display only; not used by the kernel
 

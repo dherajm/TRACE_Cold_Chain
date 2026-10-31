@@ -15,7 +15,6 @@ from pydantic import ValidationError
 from app.engines.ttce.boundary import run_ttce_request, to_kernel_request
 from app.engines.ttce.estimate import TtcePreconditionViolated, _Estimate, _TtceResult
 from app.engines.ttce.inputs import UNKNOWN, _CapacityThreshold, _Element, _Shipment, _TtceRequest, _WeatherDelay
-from app.engines.ttce.trace import TtceOutputBlocked
 from app.models.common import ChargeBasis, LegMode, ModeClass, Source, parse_json_pointer
 from app.models.output_layout import alternative, get_at
 from app.models.traces import trace_id_for
@@ -388,9 +387,26 @@ def test_unknown_quantity_leaves_per_shipment_lines_known() -> None:
     assert cost.total.basis == "unknown"
 
 
-def test_missing_shipment_is_blocked_by_d_e2() -> None:
-    with pytest.raises(TtceOutputBlocked, match="D-E2"):
-        contract_run(lift(request(shipment=None)))
+def test_d3_a_route_plan_without_its_shipment_is_refused() -> None:
+    data = lift(request()).model_dump(mode="json")
+    del data["shipment"]
+    with pytest.raises(ValidationError):
+        TtceRequest.model_validate(data)
+    with pytest.raises(ValidationError):
+        TtceRequest.model_validate({**data, "shipment": None})
+
+
+def test_d3_unknown_shipment_gives_unknown_cost_citing_the_fact() -> None:
+    unknown = _Shipment(quantity=UNKNOWN, packaging_profile=UNKNOWN)
+    contract = lift(request(shipment=unknown))
+    _, trace, out = contract_run(contract)
+    estimate = out.alternatives["P-1"]
+    assert estimate.status.value == "cost_unknown" and estimate.cost is not None
+    assert estimate.cost.total.basis == "unknown" and estimate.cost.total.value is None
+    pallets = trace.entry(alternative("P-1", "cost", "charge_quantities", "pallets"))
+    assert {(i.ref.kind, i.ref.id, i.ref.path, i.value) for i in pallets.inputs} == {
+        ("fact", "f-shipment", "/quantity", "unknown"), ("fact", "f-shipment", "/packaging_profile", "unknown")}
+    assert pallets.source == contract.shipment.quantity.source  # the fact's own source, never invented
 
 
 # --- Request and output models ------------------------------------------------------------------------------------------

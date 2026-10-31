@@ -1,4 +1,4 @@
-"""Contract boundary of the Compliance Engine, for transport subjects (AGENT_CONTRACTS.md §7.3, §7.4, §8.3).
+"""Contract boundary of the Compliance Engine (AGENT_CONTRACTS.md §7.3, §7.4, §8.3; owner decisions D1, D2).
 
 `run_compliance_request` validates the rule pack with the unchanged kernel
 (`_parse_rule_pack`), selects it, and evaluates all nine rules for every
@@ -7,15 +7,24 @@ usage unknown, so GDP-TRANSIT-01 fails with insufficient_data (FR-GDP-04).
 `compliance_trace_drafts` (in `trace`) describes the outputs; once the caller
 has built the run's trace, `compliance_results` assembles the
 `ComplianceResult`s, each with the provenance of its rule entries.
+
+A supply option is evaluated through an adapter view (D1): its one movement is
+one leg with its TCU, carrier, and expected ambient; its TCU usage is the
+declared usage hours; its excursions and flags are its own. Its supplier
+(alternate_supplier, expedite) is a party for GDP-PARTNER-01, and its sites
+(the transferring site of a stock transfer, then the receiving site) are sites
+for GDP-PARTNER-02 (D2). A null value is passed as unknown, so its rule fails
+with insufficient_data; an unknown TCU is labelled "the option's TCU".
 """
 
 from collections.abc import Mapping
 
 from app.compliance.framework import _ComplianceResult, _evaluate, _parse_rule_pack
 from app.compliance.inputs import _Carrier, _Excursion, _Node, _SubjectLeg, _Tcu, _TransportSubject
-from app.models.common import Source, json_pointer
+from app.models.common import OptionType, Source, json_pointer
 from app.models.compliance import ComplianceRequest, ComplianceResult, ComplianceSubject, RuleResult
 from app.models.provenance import InputValue, propagate_source
+from app.models.supply import SupplyOption
 from app.models.traces import TraceEntry
 from app.models.ttce_request import _Record
 
@@ -50,24 +59,59 @@ def to_kernel_subject(subject: ComplianceSubject) -> _TransportSubject:
     )
 
 
+UNKNOWN_TCU = "the option's TCU"
+
+
+def supply_view(option: SupplyOption) -> _TransportSubject:
+    """The adapter view of a supply option (D1, D2): one movement as one leg, its supplier and sites added."""
+    data = option.compliance
+    tcu = data.tcu
+    tcu_id = UNKNOWN_TCU if tcu is None else tcu.tcu_id
+    kernel_tcu = _Tcu(tcu_id, None, None, None, None, None, None) if tcu is None else _Tcu(
+        tcu.tcu_id, tcu.product_min_c, tcu.product_max_c, tcu.ambient_min_c, tcu.ambient_max_c,
+        tcu.validated_duration_hours, tcu.monitoring)
+    transfer = option.option_type == OptionType.STOCK_TRANSFER
+
+    def site(value: object) -> _Node | None:
+        return None if value is None else _Node(value.site_id, value.gdp_authorized)  # type: ignore[attr-defined]
+
+    return _TransportSubject(
+        candidate_id=option.option_id,
+        legs=(_SubjectLeg(
+            leg_index=1, tcu=kernel_tcu,
+            carrier=None if data.carrier is None else _Carrier(data.carrier.carrier_id, data.carrier.qualified),
+            arrival_node=None, handling_hours=0,  # no handling node: the sites are checked as `sites` (D2)
+            expected_ambient_min_c=data.expected_ambient_min_c, expected_ambient_max_c=data.expected_ambient_max_c),),
+        tcu_usage=None if data.declared_tcu_usage_hours is None else ((tcu_id, data.declared_tcu_usage_hours),),
+        excursions=tuple(_Excursion(e.leg_index, e.min_c, e.max_c, e.duration_hours) for e in data.excursions),
+        shipment_released=data.released, shipment_batch_traceable=data.batch_traceable,
+        parties=() if transfer else (("supplier", None if data.supplier is None else
+                                      _Carrier(data.supplier.supplier_id, data.supplier.qualified)),),
+        sites=((("source site", site(data.source_site)),) if transfer else ()) + (("receiving site", site(data.receiving_site)),),
+    )
+
+
 def run_compliance_request(request: ComplianceRequest) -> tuple[_ComplianceResult, ...]:
     """Raises `RulePackUnavailable` for a missing or invalid pack, so no candidate is ever marked compliant."""
     pack = _parse_rule_pack(request.rule_pack_config.model_dump(mode="json"))
     return _evaluate(request.regulatory_profile.value, (pack,),  # type: ignore[arg-type]
-                     [to_kernel_subject(subject) for subject in request.candidates])
+                     [to_kernel_subject(subject) for subject in request.candidates]
+                     + [supply_view(option) for option in request.supply_options])
 
 
 def compliance_input_sources(request: ComplianceRequest) -> dict[tuple[str, str], Source]:
     """Each input record's source, for `build_trace` (merged with the TTCE's by the caller)."""
     sources: dict[tuple[str, str], Source] = {}
 
-    def add(record: "_Record | InputValue[object] | None") -> None:
+    def add(record: "_Record | InputValue[object] | SupplyOption | None") -> None:
         if record is None:
             return
         if sources.setdefault((record.ref.kind, record.ref.id), record.source) != record.source:
             raise ValueError(f"{record.ref.kind} {record.ref.id!r} is given two sources")
 
     add(request.regulatory_profile)
+    for option in request.supply_options:
+        add(option)
     for subject in request.candidates:
         for record in (subject.route_profile, subject.excursions, subject.shipment_released,
                        subject.shipment_batch_traceable):

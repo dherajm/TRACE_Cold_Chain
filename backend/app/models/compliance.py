@@ -1,6 +1,7 @@
-"""Compliance Engine contracts (AGENT_CONTRACTS.md §7.3, §7.4, §8.3; C-09, G-1, SUP-1).
+"""Compliance Engine contracts (AGENT_CONTRACTS.md §7.3, §7.4, §8.3; C-09, G-1, D1, D2).
 
-Transport-alternative subjects only: supply options wait on P-25 and C-05.
+Transport alternatives are `ComplianceSubject`s; supply options are their own
+`SupplyOption` records (`app.models.supply`, owner decisions D1 and D2, 2026-11-01).
 Following the TTCE request design (owner-confirmed, batch 7B-4), reference
 records (the route profile, TCUs, carriers, nodes) carry one record-level
 `ref`, `basis`, and `source`, and their plain fields are read by path; values a
@@ -18,6 +19,7 @@ from pydantic import Field, Strict, model_validator
 
 from app.models.common import ContractModel, Hours, Key, RegulatoryProfile, Source, TemperatureC
 from app.models.provenance import InputValue, TracedValue, reject_workflow_source
+from app.models.supply import Excursion, SupplyOption
 from app.models.ttce_request import RouteProfile, _Record
 
 NonBlank = Annotated[str, Field(min_length=1, pattern=r"\S")]
@@ -74,13 +76,6 @@ class SubjectLeg(ContractModel):
     expected_ambient_max_c: InputValue[TemperatureC]
 
 
-class Excursion(ContractModel):
-    leg_index: Annotated[int, Strict(), Field(ge=1)] | None  # None: shipment-level
-    min_c: TemperatureC | None
-    max_c: TemperatureC | None
-    duration_hours: Hours | None
-
-
 class ComplianceSubject(ContractModel):
     """A transport alternative: its route profile, legs, TCU usage, declared excursions, and shipment flags."""
 
@@ -117,13 +112,14 @@ class ComplianceSubject(ContractModel):
 class ComplianceRequest(ContractModel):
     regulatory_profile: InputValue[RegulatoryProfile]
     rule_pack_config: RulePackConfig
-    candidates: list[ComplianceSubject]  # every candidate, ranked or not
+    candidates: list[ComplianceSubject]  # every transport candidate, ranked or not
+    supply_options: list[SupplyOption]  # every supply-option candidate (D1); its candidate ID is its option ID
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         if self.regulatory_profile.value == "unknown":
             raise ValueError("the regulatory profile must be known to select a rule pack")
-        ids = [subject.candidate_id for subject in self.candidates]
+        ids = [subject.candidate_id for subject in self.candidates] + [o.option_id for o in self.supply_options]
         if len(ids) != len(set(ids)):
             raise ValueError("candidate IDs are unique (CID-1)")
         return self

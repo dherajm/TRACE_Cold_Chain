@@ -240,7 +240,7 @@ FR-API-20 requires every response containing domain data to include `source` per
 6. **Resolved (C-10, 2026-10-31).** Item 5 now assigns a `source` to every record category. Unknown values follow two rules: an unknown caused by an evaluated input lists that input in `supporting_inputs`; an unknown caused by absent information names the missing data in `unknown_reason` (data never supplied cannot be referenced).
 
 7. **Still open.**
-   - **D-E2 (open):** whether an unknown result can have no contributing data inputs. Recorded finding: every inspected M2–M5 unknown-producing path reads at least one data input (`tests/regression/test_unknown_inputs.py`). Exception found per output (M7 batch 7B-4): with no shipment at all, the TTCE's TC-01 charge quantities read no data input; the contract-facing cost is refused there (§4.4), while the cost total itself still reads its line items. Likewise (batch 7B-5), with no candidates the Planner's cost comparability reads no data input, and the contract-facing `PlannerResult` is refused. This is not a universal guarantee; D-E2 is revisited when the M8 analyzer's unknown-producing paths exist. Meanwhile `propagate_source` fails closed on an empty input set, and no source is invented. D-E2 does not block independent M7 work.
+   - **D-E2 (open):** whether an unknown result can have no contributing data inputs. Recorded finding: every inspected M2–M5 unknown-producing path reads at least one data input (`tests/regression/test_unknown_inputs.py`). Exception found per output (M7 batch 7B-4): with no shipment at all, the TTCE's TC-01 charge quantities read no data input; the contract-facing cost is refused there (§4.4), while the cost total itself still reads its line items. Likewise (batch 7B-5), with no candidates the Planner's cost comparability reads no data input, and the contract-facing `PlannerResult` was refused. **Both exceptions are resolved (owner decisions D3 and D4, 2026-11-01):** a route plan always carries its shipment, "unknown" included, so unknown charge quantities cite that answer; the declared supply-option list is an input, so with no candidates cost comparability is a plain `null` with no entry (no ranking was applied) and the `null` recommendation (REC-SELECT-01) cites the list. This is not a universal guarantee; D-E2 is revisited when the M8 analyzer's unknown-producing paths exist. Meanwhile `propagate_source` fails closed on an empty input set, and no source is invented. D-E2 does not block independent M7 work.
    - Facts first proposed by the optional LLM: deferred with that functionality.
    - Precedence among SAP sources: a separate decision; `propagate_source` raises on SAP inputs.
    - Contract-facing outputs are no longer blocked by C-10; they still have to be built.
@@ -850,7 +850,8 @@ Pure library, called by the analyzer. It calls the Stock-out Clock as a pure fun
 | `opening_inventory`, `daily_demand`, `safety_stock` | `InputValue[InventoryUnits]` | Yes | |
 | `scheduled_receipts` | `list[{day, quantity}]` | Yes; may be empty | Explicit empty list allowed (spec §10.4) |
 | `transport_estimates` | `list[TransportEstimate]` | Yes; may be empty | From the TTCE |
-| `supply_options` | `list[SupplyOption]` | Yes; may be empty | From the user or the adapter only |
+| `supply_option_list` | `InputValue[list[str]]` | Yes; may be an explicit empty list | The declared option IDs; an empty list is itself a fact that a `no_candidates` result cites (D4, 2026-11-01) |
+| `supply_options` | `list[SupplyOption]` | Yes; may be empty | From the user or the adapter only; exactly the declared list, in its order |
 
 **`SupplyOption`** (FR-REC-01)
 
@@ -858,12 +859,15 @@ Pure library, called by the analyzer. It calls the Stock-out Clock as a pure fun
 |-------|------|----------|-------|
 | `option_id` | `str` | Yes | |
 | `option_type` | `OptionType` | Yes | |
-| `quantity` | `InputValue[InventoryUnits]` | Yes | |
-| `arrival_day` | `InputValue[Day]` | Yes | |
-| `cost` | `InputValue[Money]` | Yes | May be `"unknown"` (FR-REC-01) |
-| `compliance_attributes` | object | Yes | The attribute names supply options use for the nine GDP rules are **not defined**: **P-25** |
-| `basis` | `Basis` | Yes | |
-| `source` | `Source` | Yes | |
+| `quantity` | `InventoryUnits` | Yes | |
+| `arrival_day` | `Day` | Yes | Start of day, like every receipt |
+| `cost` | `Money \| "unknown"` | Yes | May be `"unknown"` (FR-REC-01) |
+| `compliance` | `SupplyOptionCompliance` | Yes | D1, below |
+| `ref`, `basis`, `source` | record-level | Yes | **D1 (owner decision 2026-11-01):** one record per option, a `fact` (user-entered or scenario input) or a `profile_parameter` (adapter); no new reference kind. Plain fields are read by RFC 6901 path into the record, like the TTCE records (batch 7B-4). Basis is never `assumption` or `derived`. |
+
+**`SupplyOptionCompliance`** (D1, resolves P-25 and C-05): `supplier {supplier_id, qualified}`, `carrier {carrier_id, qualified}`, `source_site {site_id, gdp_authorized}` (stock transfer only), `receiving_site {site_id, gdp_authorized}`, one `tcu {tcu_id, product_min_c, product_max_c, ambient_min_c, ambient_max_c, validated_duration_hours, monitoring}`, `expected_ambient_min_c`, `expected_ambient_max_c`, `declared_tcu_usage_hours`, `excursions` (a list, possibly empty, never unknown), `released`, `batch_traceable`. Any other value may be `null`; its rule then fails with `insufficient_data`. One movement only (one carrier, one TCU); multi-leg supply moves are not modelled. Qualification comes from the record flag, as C-03 does for carriers. TEMP-01, TEMP-03, TEMP-04, and TRANSIT-01 read the TCU; TEMP-02 and TEMP-04 the excursions; PARTNER-01 the carrier and the supplier; PARTNER-02 the sites; STATUS-01 `released`; TRACE-01 `batch_traceable`.
+
+**Applicability (D2, 2026-11-01):** a supplier is read for `alternate_supplier` and `expedite` options (null gives `insufficient_data`) and is absent for `stock_transfer`; a stock transfer's transferring site is checked under PARTNER-02 and its PARTNER-01 checks the carrier only. All nine rules still apply (P-30).
 
 ### 6.4 Output `PlannerResult`
 
@@ -916,9 +920,9 @@ A traced `null` (a registered rule was applied and its defined result is `null`,
 
 The planner's trace entries, ranking-key values included (FR-TRC-02), are in `Run.trace` (L-2).
 
-**Contract-facing path (M7 batch 7B-5): transport candidates only.** Implemented in `app/models/recovery.py`, `app/recovery/trace.py`, and `app/recovery/boundary.py`:
+**Contract-facing path (M7 batch 7B-5; supply options added by D1, D4 in the M7 closeout).** Implemented in `app/models/recovery.py`, `app/recovery/trace.py`, and `app/recovery/boundary.py`:
 
-- **Inputs.** `scheduled_receipts` are `ClockReceipt`s, so each day and quantity has its own reference (C-10). `supply_options` is not modelled until P-25 and C-05 define the supply-option attributes and reference kind; a supply-option candidate is refused (SUP-1). The kernel reads each contract `TransportEstimate` through a view of the fields it uses.
+- **Inputs.** `scheduled_receipts` are `ClockReceipt`s, so each day and quantity has its own reference (C-10). Supply options are D1 records declared by `supply_option_list` (D4). A supply option runs the Clock at the current plan's *A*, read exactly as the baseline Clock reads it, plus the option as a receipt; its arrival and cost echo its record, and its key values read the record by path. With *A* unknown it cannot be evaluated, and its placeholders cite that read (FR-TRN-05). With no candidates the result is `no_candidates` with `cost_comparability = null` and no trace entry (D4). The kernel reads each contract `TransportEstimate` through a view of the fields it uses.
 - **Evaluable candidates.** The inventory impact is the Stock-out Clock's (CLK-01 to CLK-08) under the candidate's prefix, with the alternative's TT-09 arrival as *A*, read as a run output. The arrival, the cost, the flags, and the `resulting_*` values are aliases of the TTCE and Clock values.
 - **Candidates that cannot be evaluated.** `inventory_impact` is an `UnknownInventoryImpact`, and the `resulting_*` values are placeholders, both naming the cause: unknown for unknown transit (the TT-09 output), not applicable for an excluded alternative (the exclusion's inputs). An excluded alternative's arrival and cost are its not-applicable placeholders.
 - **REC-RANK-05** (`cost_comparability`) reads every candidate's evaluability and every evaluable candidate's cost total.
@@ -979,7 +983,7 @@ Pure (FR-GDP-07). Called by the orchestrator, never by an analyzer. The orchestr
 | `shipment_released` | `InputValue[bool]` | STATUS-01 |
 | `shipment_batch_traceable` | `InputValue[bool]` | TRACE-01 |
 
-**`ComplianceSubject`** (supply option): `candidate_id` plus `compliance_attributes` (**P-25**).
+**Supply options** (D1, D2): `ComplianceRequest.supply_options: list[SupplyOption]`, each evaluated through an adapter view of a subject: its one movement is one leg (TCU, carrier, expected ambient), its TCU usage is the declared usage hours, its supplier is a party read by PARTNER-01, and its sites are read by PARTNER-02 regardless of handling hours. Each rule's trace entry reads the record's `/compliance/...` paths it checks.
 
 Expected ambient per leg comes from the climate profile for the selected season, or a user override (spec §10.8). Season values: **P-02**.
 
@@ -1077,7 +1081,7 @@ Pure logic, called by the orchestrator. The orchestrator persists variants and r
 | `versions` | `VersionSet` | |
 | `outputs` | `RunOutputs` | Below |
 | `trace` | `list[TraceEntry]` | |
-| `dossier` | `Dossier` | Whether every run carries one is **C-02** |
+| `dossier` | `Dossier` | Required: every run builds and validates one (C-02, resolved by D5, 2026-11-01) |
 | `dossier_version` | `str` | SHA-256 (§10) |
 | `changed_outputs` | `list[JsonPointer]` | Relative to the variant's previous run; RFC 6901 pointers into the run's outputs (P-07). |
 | `created_by` | `Id` | |
@@ -1101,7 +1105,7 @@ Pure logic, called by the orchestrator. The orchestrator persists variants and r
    Everything else is metadata (IDs, statuses, reasons, notes, constants, versions). A traced `null` (a rule was applied and its defined result is `null`, such as `rank` for an unevaluable candidate or a `null` recommendation) has an entry; a placeholder does not.
 5. **Coverage (FR-TRC-04, AC-1).** Run validation fails if a traced position lacks its entry, if an entry's `output_ref` is not a catalogued traced position, or if an alias, echo, intermediate value, or placeholder breaks its rule. "Every number in the dossier resolves to a trace entry" (AC-43) applies to calculated numbers; a number that repeats a direct input resolves to that input's fact, quote, or profile reference.
 6. **Candidate IDs (CID-1).** Within a run, candidate IDs are unique across transport alternatives and supply options. They are derived as `profile_id` or `option_id` (P-26, approved). A supply option whose `option_id` equals a route profile ID of the scenario is refused when it enters (`CANDIDATE_ID_CONFLICT`, 422, §12); a conflict from adapter data is `PLANNER_DUPLICATE_CANDIDATE_ID` (fail closed). A reloaded `RunOutputs` document is parsed with duplicate JSON keys rejected.
-7. **Supply options pending P-25 / C-05 (SUP-1).** Until supply-option compliance attributes and their reference kind exist, run-output validation rejects any `supply_option` candidate, with a reason naming P-25 and C-05; no compliance result is invented for one. `compliance_results` keys equal the candidate keys.
+7. **Supply options (D1, D2, D4; SUP-1 lifted 2026-11-01).** A supply option is a candidate keyed by its option ID; its arrival and cost are echoes of its record, its `resulting_*` values aliases of its own Clock run. Compliance evaluates it through an adapter view of the same nine rules. `compliance_results` keys equal the candidate keys. **Open:** an adapter (`profile_parameter`) option's values have no `ClaimReferences` kind, so its dossier claims are blocked (`DossierBlocked`) until the owner decides how they are cited; fact-record options are claimed normally.
 8. **Dependent outputs (D-1).** A control's `dependent_outputs` lists rule IDs, and literal pointers only for positions without keys. For a run, they expand to every entry with a listed rule (scoped to the control's element where it has one), then every entry that reads one of those outputs, transitively, then every alias of any of them, plus the literal pointers; sorted by code point without duplicates.
 
 ### 8.4 Operations
@@ -1259,7 +1263,7 @@ Pure, called by the orchestrator after compliance evaluation and recommendation 
 | `recovery` | `PlannerResult` | Transport candidates only; supply options wait on P-25 / C-05 |
 | `compliance_results` | `dict[Key, ComplianceResult]` | Keys equal the Planner's candidate keys (FR-GDP-02) |
 
-`analyzer_claims` come from the analyzer's dossier content (`app/analyzers/transport_disruption/dossier.py::transport_dossier_claims`) and must be in sections 3 and 4. Section 10 is "Not available" until the M9 audit log exists; it is outside the hash either way (ADR-09B).
+`analyzer_claims` come from the analyzer's dossier content (`app/analyzers/transport_disruption/dossier.py::transport_dossier_claims`) and must be in sections 3 and 4. **Section 10 (D6, 2026-11-01):** `audit_history: list[AuditEntry] | None` (§11.7, `app/models/audit.py`). Section 10 is rendered from the decision's entries when the dossier is read (`app/dossier/builder.py::with_audit_history`), never frozen at run time: one row per entry (audit ID, timestamp, actor, action, previous and new state, variant, run, dossier version, source), no claims. Every entry has the decision's ID and `audit_id` strictly increases; otherwise it is refused. `null` means no audit log exists yet ("Not available"). It is outside the hash, so `dossier_version` never changes. The P-44 action vocabulary does not block it.
 
 ### 10.4 Output `Dossier`
 
@@ -1572,7 +1576,7 @@ All codes are † (Recommended names). Statuses follow architecture §9.4.
 | P-22 | Partial timelines | Shape when transit becomes unknown mid-route | Known legs filled; later legs `null`; reason given |
 | P-23 | Quote validity window | Inclusive or exclusive bounds | Inclusive both ends |
 | P-24 | Zero-quantity receipts | Valid or not | Allow 0 (non-negative per FR-CLK-02) |
-| P-25 | Supply-option compliance attributes | Field names for the nine rules | Define per rule in the rule-pack config |
+| P-25 | Supply-option compliance attributes | Field names for the nine rules | **Resolved** (D1, D2, owner, 2026-11-01): `SupplyOptionCompliance` (§6.3) |
 | P-26 | Candidate IDs | Derivation | **Approved by owner (2026-10-31):** `profile_id` or `option_id`; unique across both (CID-1, §8.3) |
 | P-27 | Candidate-ID ordering | Collation | **Approved by owner (2026-10-31):** Unicode code-point order; never insertion order or locale collation |
 | P-28 | Rule-pack config file | Structure | JSON with pack ID, version, thresholds, rule list |
@@ -1609,10 +1613,10 @@ These are identified, not resolved.
 | ID | Conflict | Where | Effect on contracts |
 |----|----------|-------|---------------------|
 | C-01 | The dossier includes run and variant IDs (section 1) and the audit history (section 10), and `dossier_version` hashes the "canonical dossier JSON". Yet reset and identical inputs must reproduce the same version. | Spec §7.7, FR-DOS-07 vs. FR-WS-06, AC-15, AC-39, EC-WS-10 | **Resolved:** owner approved architecture ADR-09 on 2026-10-31. ADR-09A fixes the canonical JSON form; ADR-09B hashes sections 1–9 plus model and dataset versions and excludes run and variant IDs, timestamps, section 10, LLM narrative, and `dossier_version` itself, so AC-15 and AC-39 / EC-WS-10 can hold. |
-| C-02 | Dossier generated "for every run of the decision variant" vs. "in every run" | Spec §7.7 vs. FR-DOS-01; FR-WS-07 and FR-WS-14 need a dossier per variant | `Run.dossier` required or optional? Recommended: every run (architecture ADR-26). |
+| C-02 | Dossier generated "for every run of the decision variant" vs. "in every run" | Spec §7.7 vs. FR-DOS-01; FR-WS-07 and FR-WS-14 need a dossier per variant | **Resolved** (D5, owner, 2026-11-01): every run builds and validates a dossier (`Run.dossier` required); only the decision variant's latest valid run's dossier is the decision's and approvable (FR-WS-10). Spec §7.7 amended. |
 | C-03 | Carrier qualification comes from a `qualified` flag in the dataset, but FR-GDP-05 places a "qualified-partner list" in the rule config | Spec §7.6 vs. FR-GDP-05 | Which input `GDP-PARTNER-01` uses is unclear |
 | C-04 | FR-TTC-05 says the pure TTCE requirement "returns HTTP 422" | FR-TTC-05 vs. FR-TTC-01, FR-TTC-02 (pure) | Validation placed at the workspace and intake boundary (architecture ADR-19) |
-| C-05 | `GDP-PARTNER-01`, `GDP-PARTNER-02`, and `GDP-TRANSIT-01` are defined for transport alternatives in the spec. `CLAUDE.md` adds supply-option meanings, but no attribute names exist. | Spec §10.8 vs. `CLAUDE.md` §6 | Supply-option attributes pending (P-25) |
+| C-05 | `GDP-PARTNER-01`, `GDP-PARTNER-02`, and `GDP-TRANSIT-01` are defined for transport alternatives in the spec. `CLAUDE.md` adds supply-option meanings, but no attribute names exist. | Spec §10.8 vs. `CLAUDE.md` §6 | **Resolved** (D1, D2, owner, 2026-11-01): attribute names in §6.3 |
 | C-06 | The spec uses the literal `unknown` for inputs and statuses and `null` for "does not occur", without a single representation | Spec §7.6, §8.1, §9.5 | **Resolved:** P-05 approved; recorded in spec §7.1 and `CLAUDE.md` §8.1 |
 | C-07 | Approving a non-compliant candidate returns "403 or 422" | EC-ORC-01 | One code must be chosen (architecture ADR-15) |
 | C-08 | Every output needs a formula or rule ID in its trace, but Stock-out Clock rules have no IDs | FR-TRC-01, FR-TRC-04 vs. spec §8 | **Resolved** (2026-10-31): owner approved `CLK-01` to `CLK-08` with rule version `clock-v1` (spec §8.3, `CLAUDE.md` §3.3). |

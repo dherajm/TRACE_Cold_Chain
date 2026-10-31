@@ -343,3 +343,28 @@ def test_request_rules() -> None:
         DossierRequest.model_validate({**data, "transport_section_note": "Not available"})
     with pytest.raises(ValidationError):
         DossierRequest.model_validate({**data, "compliance_results": {}})
+
+
+# --- EC-DOS-04: no candidate has a cost --------------------------------------------------------------------------------
+
+
+def test_ec_dos_04_no_cost_says_not_available_with_a_reason() -> None:
+    from dataclasses import replace
+
+    from app.dossier.builder import NO_COST_NOTE
+    from app.engines.ttce.inputs import UNKNOWN
+
+    v1 = tf1_v1_request()
+    run = DossierRun(Pipeline(replace(v1, shipment=replace(v1.shipment, quantity=UNKNOWN))))
+    assert run.validate().valid
+    options = section(run, 4).content
+    assert options["cost_note"] == NO_COST_NOTE
+    for row in options["candidates"]:  # type: ignore[union-attr]
+        assert "shipment quantity or packaging unknown" in row["cost_not_available_reason"]
+    assert all(c.text.endswith("cost: Unknown") for c in section(run, 4).claims if " cost: " in c.text)
+
+
+def test_ec_dos_04_note_is_absent_when_a_cost_is_known() -> None:
+    options = section(built("V1"), 4).content
+    assert options["cost_note"] is None
+    assert all(row["cost_not_available_reason"] is None for row in options["candidates"])  # type: ignore[union-attr]

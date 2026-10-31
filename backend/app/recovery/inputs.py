@@ -5,8 +5,8 @@ than contract models, so the Planner can run before C-10 decides `source` for
 TRACE-computed values. They must not be serialized, persisted, or passed
 across a component boundary (Technical Design §5.3).
 
-Supply-option compliance attributes are not carried: their names are P-25,
-and only the Compliance Engine (M5) reads them.
+Supply-option compliance attributes are not carried: only the Compliance
+Engine reads them (their contract is D1, `app.models.supply`).
 """
 
 from dataclasses import dataclass

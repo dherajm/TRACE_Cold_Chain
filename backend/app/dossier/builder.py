@@ -12,10 +12,11 @@ Claim references are resolved by the injected resolver (`app.traces.closure`),
 because this package does not import `app.traces`.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from app.dossier.canonical import compute_dossier_version
+from app.models.audit import AuditEntry
 from app.models.common import Basis, ClaimKind, ExtractionMethod, Source
 from app.models.dossier import MaterialClaim
 from app.models.dossier_document import (
@@ -55,8 +56,11 @@ CLOCK_CONVENTION = "receipt_timing = start_of_day: a receipt on Day d serves Day
 GDP_DEMO_THRESHOLDS = ("the gdp_cold_chain_demo v2 thresholds (2–8 °C product range, freezing limit) are illustrative "
                        "model assumptions, not verified regulatory requirements")
 SIMULATED_NOTICE = "SIMULATED DATA: some values come from simulated fixtures or the simulated network dataset."
+NO_COST_NOTE = "Not available: no candidate has a cost"  # EC-DOS-04
+NO_CANDIDATES = "No candidates were provided: no transport alternative and no supply option (EC-REC-01)."
 AUDIT_NOT_AVAILABLE = ("The audit history is rendered live from the decision's audit log by the orchestrator (M9); "
                        "it is outside the hashed content (ADR-09B).")
+NO_AUDIT_ENTRIES = "The decision's audit log has no entries yet."
 
 # Fallback claim kind by unit for numeric facts the analyzer schema does not declare. `day` is absent: it
 # measures both day numbers (dates) and counts of days (durations), so only the schema can say which.
@@ -162,12 +166,22 @@ def _options(request: DossierRequest, claims: list[MaterialClaim]) -> DossierSec
             "legs": [] if estimate is None else [
                 {"leg_index": leg.leg_index, "from_node": leg.from_node, "to_node": leg.to_node,
                  "segment_id": leg.segment_id, "mode": leg.mode.value} for leg in estimate.legs],
+            "cost_not_available_reason": None if c.cost.value is not None else _cost_reason(c.cost),
         })
+    has_cost = any(c.cost.value is not None for c in request.recovery.candidates.values())
     content: dict[str, Any] = {
         "transport_note": request.transport_section_note, "candidates": rows,
+        "cost_note": None if has_cost else NO_COST_NOTE,
         "unavailable_modes": [] if transport is None else [
             {"mode_class": m.mode_class.value, "reason": m.reason} for m in transport.unavailable_modes.values()]}
-    return _section(4, claims, content)
+    return _section(4, claims, content, None if request.recovery.candidates else NO_CANDIDATES)
+
+
+def _cost_reason(cost: "TracedValue[Any]") -> str:
+    """Why a candidate's cost column says "Not available" (EC-DOS-04)."""
+    if cost.unknown_reason:
+        return cost.unknown_reason
+    return "not applicable" if cost.null_meaning == "not_applicable" else "no cost is known"
 
 
 def _compliance(request: DossierRequest, entries: Mapping[str, TraceEntry], resolve: ClosureResolver) -> DossierSection:
@@ -188,7 +202,7 @@ def _compliance(request: DossierRequest, entries: Mapping[str, TraceEntry], reso
                                    pointer=compliance(cid, "compliant"), value=result.compliant, entries=entries,
                                    resolve=resolve))
     content = {**pack, "statuses": {cid: r.compliance_status for cid, r in sorted(request.compliance_results.items())}}
-    return _section(5, claims, content)
+    return _section(5, claims, content, None if request.compliance_results else NO_CANDIDATES)
 
 
 def _ranks(request: DossierRequest) -> dict[str, int | None]:
@@ -206,11 +220,13 @@ def _recommendation(request: DossierRequest, entries: Mapping[str, TraceEntry], 
     recommended = request.recommended_candidate_id
     selection = {"output_ref": RECOMMENDED_CANDIDATE, "trace_id": trace_id_for(RECOMMENDED_CANDIDATE)}
     if recommended is None:
-        claim = output_claim(section=6, kind=ClaimKind.COMPLIANCE_RESULT, key="recommendation",
-                             text="No ranked candidate is compliant, so there is no recommendation",
+        none_given = not request.recovery.candidates
+        text = ("No candidates were provided, so there is no recommendation" if none_given
+                else "No ranked candidate is compliant, so there is no recommendation")
+        claim = output_claim(section=6, kind=ClaimKind.COMPLIANCE_RESULT, key="recommendation", text=text,
                              pointer=RECOMMENDED_CANDIDATE, value=None, entries=entries, resolve=resolve)
-        return _section(6, [claim], {"recommended_candidate_id": None, "selection": selection,
-                                     "rationale": "No ranked candidate passes every rule (REC-SELECT-01)."})
+        rationale = NO_CANDIDATES if none_given else "No ranked candidate passes every rule (REC-SELECT-01)."
+        return _section(6, [claim], {"recommended_candidate_id": None, "selection": selection, "rationale": rationale})
     c = request.recovery.candidates[recommended]
     result = request.compliance_results[recommended]
     claims = [_rank_claim(6, recommended, request, entries, resolve),
@@ -305,6 +321,42 @@ def _limitations(request: DossierRequest, simulated: bool) -> DossierSection:
     return _section(8, [], content)
 
 
+class AuditHistoryInvalid(ValueError):
+    """The audit entries are not one decision's log in order (D6)."""
+
+
+AUDIT_ROW_FIELDS = ("audit_id", "timestamp", "actor", "action", "previous_state", "new_state", "variant_id", "run_id",
+                    "dossier_version", "source")
+
+
+def audit_section(entries: Sequence[AuditEntry] | None, decision_id: str | None = None) -> DossierSection:
+    """Section 10 from one decision's audit entries (D6). No claims; outside the hash (ADR-09B).
+
+    Every entry has the decision's ID (`decision_id`, or the first entry's when not given), and
+    `audit_id` strictly increases. `None` means no audit log exists yet.
+    """
+    if entries is None:
+        return _section(10, [], {}, AUDIT_NOT_AVAILABLE)
+    if not entries:
+        return _section(10, [], {}, NO_AUDIT_ENTRIES)
+    decision = decision_id if decision_id is not None else entries[0].decision_id
+    if decision is None or any(entry.decision_id != decision for entry in entries):
+        raise AuditHistoryInvalid(f"every audit entry must have the decision's ID {decision!r}")
+    if any(later.audit_id <= earlier.audit_id for earlier, later in zip(entries, entries[1:])):
+        raise AuditHistoryInvalid("audit entries must be in strictly increasing audit_id order")
+    rows = [{name: entry.model_dump(mode="json")[name] for name in AUDIT_ROW_FIELDS} for entry in entries]
+    return _section(10, [], {"decision_id": decision, "entries": rows})
+
+
+def with_audit_history(dossier: Dossier, entries: Sequence[AuditEntry], *, decision_id: str) -> Dossier:
+    """The dossier with section 10 rendered from the decision's audit log when it is read (D6).
+
+    Section 10 is outside the hash, so `dossier_version` never changes.
+    """
+    sections = [*dossier.sections[:9], audit_section(entries, decision_id), *dossier.sections[10:]]
+    return dossier.model_copy(update={"sections": sections})
+
+
 def build_dossier(request: DossierRequest, *, resolve: ClosureResolver) -> Dossier:
     """The ten-section dossier for one run, with its `dossier_version`. Raises `DossierBlocked` instead of inventing."""
     entries = {entry.output_ref: entry for entry in request.trace}
@@ -323,7 +375,7 @@ def build_dossier(request: DossierRequest, *, resolve: ClosureResolver) -> Dossi
     approvable = by_code_point(cid for cid, r in request.compliance_results.items() if r.compliant)
     approval = {"required_role": "approver", "approvable_candidate_ids": approvable,
                 "required_acknowledgements": list(request.required_acknowledgements)}
-    sections += [_limitations(request, simulated), _section(9, [], approval), _section(10, [], {}, AUDIT_NOT_AVAILABLE)]
+    sections += [_limitations(request, simulated), _section(9, [], approval), audit_section(request.audit_history)]
     common = {"versions": request.versions, "recommended_candidate_id": request.recommended_candidate_id,
               "approvable_candidate_ids": approvable, "required_role": "approver", "simulated_notice": simulated,
               "run_id": request.run_id, "variant_id": request.variant_id, "generated_at": request.now}

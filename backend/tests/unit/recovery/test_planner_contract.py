@@ -24,7 +24,7 @@ from app.models.traces import echo_from
 from app.models.ttce_request import TtceRequest
 from app.recovery.boundary import planner_input_sources, planner_result, run_planner_request
 from app.recovery.planner import _PlannerResult
-from app.recovery.trace import PlannerOutputBlocked, planner_trace_drafts
+from app.recovery.trace import planner_trace_drafts
 from app.traces.builder import Trace, build_trace
 from app.traces.positions import validate_run_trace
 from tests.regression.test_tf1_variants import _variant
@@ -76,7 +76,8 @@ class Run:
             scheduled_receipts=[ClockReceipt(day=iv(d, f"f-receipt-{i}", "/day", inventory_source),
                                              quantity=iv(q, f"f-receipt-{i}", "/quantity", inventory_source))
                                 for i, (d, q) in enumerate(receipts)],
-            transport_estimates=list(self.ttce.alternatives.values()))
+            transport_estimates=list(self.ttce.alternatives.values()),
+            supply_option_list=iv([], "f-supply_options", source=inventory_source), supply_options=[])
         self.kernel: _PlannerResult = run_planner_request(self.request)
         self.sources = {**sources, **planner_input_sources(self.request)}
         planner = planner_trace_drafts(self.request, self.kernel, {p.profile_id: p for p in ttce.route_profiles},
@@ -219,13 +220,15 @@ def test_excluded_candidate_values_are_not_applicable_and_caused_by_the_mode_sel
     assert {i.ref.id for i in air.cost.supporting_inputs} == {"f-mode_selection", "ALT-AIR"}
 
 
-def test_v14_no_candidates_is_blocked_by_d_e2() -> None:
-    # V14: no route profiles, a direct arrival on Day 30. Cost comparability over no candidates reads no data.
+def test_v14_no_candidates_has_null_cost_comparability_and_no_trace() -> None:
+    # V14: no route profiles, a direct arrival on Day 30, and no supply options (D4: nothing is ranked).
     request = lift(replace(tf1_v1_request(), destination_node="DEST-2", route_profiles=(), current_plan_profile_id=None))
     direct = echo_from(InputRef(kind="fact", id="f-new_arrival_day", path=None), value=30, unit="day",
                        basis=Basis.USER_PROVIDED, source=Source.USER_INPUT)
-    with pytest.raises(PlannerOutputBlocked, match="D-E2"):
-        Run(request, baseline=direct)
+    run = Run(request, baseline=direct)
+    assert (run.result.status, run.result.candidates, run.result.cost_comparability) == ("no_candidates", {}, None)
+    assert not any(e.output_ref.startswith(RP) for e in run.trace.entries)
+    assert validate_run_trace(run.document(), run.trace) == []
 
 
 # --- Cost comparability (REC-RANK-05, spec §9.4) -------------------------------------------------------------------
@@ -310,10 +313,17 @@ def test_inconsistent_results_are_rejected(change: Any) -> None:
         PlannerResult.model_validate(data)
 
 
-def test_supply_option_candidates_wait_on_p25() -> None:
+def test_a_candidates_kind_matches_its_source_ref() -> None:
+    # D1 lifted SUP-1: supply options are candidates, referenced by option ID (P-26).
     data = run("V1").result.candidates["ALT-AIR"].model_dump(mode="json")
-    with pytest.raises(ValidationError, match="SUP-1"):
+    with pytest.raises(ValidationError, match="option ID"):
         CandidateEvaluation.model_validate({**data, "candidate_kind": CandidateKind.SUPPLY_OPTION})
+    with pytest.raises(ValidationError, match="option ID"):
+        CandidateEvaluation.model_validate({**data, "candidate_kind": CandidateKind.SUPPLY_OPTION,
+                                            "source_ref": {"option_id": "OTHER"}})
+    with pytest.raises(ValidationError, match="current plan"):
+        CandidateEvaluation.model_validate({**data, "candidate_kind": CandidateKind.SUPPLY_OPTION,
+                                            "source_ref": {"option_id": "ALT-AIR"}, "is_current_plan": True})
 
 
 def test_result_round_trips_and_is_frozen() -> None:

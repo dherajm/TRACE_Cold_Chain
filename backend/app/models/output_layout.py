@@ -191,13 +191,18 @@ POSITIONS: tuple[PositionSpec, ...] = (
     # Derived inputs (SEN-DER-01, FR-SEN-11): one entry per active derived fact, keyed by input name
     _spec(("derived_inputs", "{name}"), {"traced"}, rules={"SEN-DER-01"}),
     # Baseline
-    _spec(("analyzer_output", "baseline_arrival"), {"alias", "echo"}, alias=_baseline_arrival_target),
+    # An unknown direct arrival is an echo of its "unknown" input, which lists it as its cause.
+    _spec(("analyzer_output", "baseline_arrival"), {"alias", "echo", "placeholder"}, alias=_baseline_arrival_target),
     *_clock_specs(("analyzer_output", "baseline_impact")),
     # Recovery Planner (N-1: `recovery`; R-1: REC-RANK-07 traces every candidate's rank, null included)
-    _spec(("analyzer_output", "recovery", "cost_comparability"), {"traced"}, "plain", {"REC-RANK-05"}),
-    _spec((*_CAND, "arrival_day"), {"alias", "placeholder"},
+    # D4: no candidates, no ranking, so a null cost comparability has no entry.
+    _spec(("analyzer_output", "recovery", "cost_comparability"), {"traced"}, "plain", {"REC-RANK-05"},
+          null_untraced=True),
+    # A transport candidate aliases its TTCE values; a supply option echoes its record (D1).
+    _spec((*_CAND, "arrival_day"), {"alias", "echo", "placeholder"},
           alias=lambda document, b: alternative(b["candidate_id"], "arrival_day")),
-    _spec((*_CAND, "cost"), {"alias", "placeholder"}, alias=lambda document, b: alternative(b["candidate_id"], "cost", "total")),
+    _spec((*_CAND, "cost"), {"alias", "echo", "placeholder"},
+          alias=lambda document, b: alternative(b["candidate_id"], "cost", "total")),
     _spec((*_CAND, "prevents_stockout"), {"alias"}, "plain", alias=_impact("prevents_stockout"), null_untraced=True),
     _spec((*_CAND, "maintains_safety_stock"), {"alias"}, "plain", alias=_impact("maintains_safety_stock"), null_untraced=True),
     _spec((*_CAND, "resulting_breach_day"), {"alias", "placeholder"}, alias=_impact("breach_day")),

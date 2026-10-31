@@ -79,7 +79,8 @@ class Pipeline:
         self.run = run_transport(
             TransportRunInputs(transport=self.ttce_request, direct_arrival=None, opening_inventory=_fact(6000, "f-opening"),
                                daily_demand=_fact(500, "f-demand"), safety_stock=_fact(1000, "f-safety"),
-                               scheduled_receipts=[], rule_pack_selection=[RulePackSelection(**pack)],
+                               scheduled_receipts=[], supply_option_list=_fact([], "f-supply_options"),
+                               supply_options=[], rule_pack_selection=[RulePackSelection(**pack)],
                                versions=self.versions),
             prior=derivations, prior_sources=fact_sources, build=self.build)
         output = self.run.output
@@ -98,6 +99,7 @@ class Pipeline:
             "rule_pack_config": rule_pack.model_dump(mode="json"),
             "candidates": [self.subject(profile, data, ambient_overrides or {}, excursions or [], flags or {})
                            for profile in self.ttce_request.route_profiles],
+            "supply_options": [],
         })
         self.compliance_kernel = run_compliance_request(self.compliance_request)
         self.sources = {**fact_sources, **self.run.input_sources, **compliance_input_sources(self.compliance_request)}
@@ -174,7 +176,7 @@ class Pipeline:
                 for cid, result in self.compliance.items()}
 
 
-def _fact(value: int, ref_id: str) -> "InputValue[Any]":
+def _fact(value: Any, ref_id: str) -> "InputValue[Any]":
     return InputValue(value=value, basis=Basis.USER_PROVIDED, source=Source.USER_INPUT,
                       ref=InputRef(kind="fact", id=ref_id, path=None), supporting_inputs=[], assumption_kind=None,
                       rationale=None, evidence_ids=[])

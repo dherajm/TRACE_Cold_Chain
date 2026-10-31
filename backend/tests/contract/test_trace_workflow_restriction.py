@@ -17,9 +17,9 @@ import app.models
 from app.models.common import ContractModel, Source
 from app.models.traces import trace_id_for
 
-# Approved by the owner (2026-10-31); none is implemented yet. When one is added it
-# must accept trace_workflow only when it has no data lineage.
+# Approved by the owner (2026-10-31). Each accepts trace_workflow only when it has no data lineage.
 WORKFLOW_ONLY_RECORDS = {"ClarificationQuestion", "DecisionRecord", "AuditEntry"}
+IMPLEMENTED_WORKFLOW_ONLY = {"AuditEntry"}  # D6 (2026-11-01); the others wait for M6 records and M9
 
 SI = {"ref": {"kind": "fact", "id": "f-1", "path": None}, "basis": "user_provided", "value": 1, "rule_ids": ["R"]}
 TV = {"value": 1, "null_meaning": None, "unit": None, "basis": "user_provided", "source": "user_input",
@@ -142,6 +142,16 @@ def _compliance_examples() -> dict[str, dict[str, Any]]:
 EXAMPLES.update(_compliance_examples())
 
 
+def _supply_examples() -> dict[str, dict[str, Any]]:
+    """A real insulin supply option record (D1)."""
+    from tests.regression.supply_pipeline import insulin_option_data, supply_options
+
+    return {"SupplyOption": supply_options(insulin_option_data(), Source.USER_INPUT)[0].model_dump(mode="json")}
+
+
+EXAMPLES.update(_supply_examples())
+
+
 def _source_bearing_models() -> dict[str, type[BaseModel]]:
     found = {}
     for info in pkgutil.iter_modules(app.models.__path__, "app.models."):
@@ -164,9 +174,31 @@ def test_every_source_bearing_model_is_classified() -> None:
     assert {"TracedValue", "InputValue", "TraceEntry", "MaterialClaim"} <= set(MODELS)
 
 
-def test_no_workflow_only_record_is_implemented_yet() -> None:
-    # Update this test, and add positive and negative cases, when one is implemented.
-    assert not (set(MODELS) & WORKFLOW_ONLY_RECORDS)
+def test_implemented_workflow_only_records() -> None:
+    # Update this set, and add positive and negative cases, when another one is implemented.
+    assert set(MODELS) & WORKFLOW_ONLY_RECORDS == IMPLEMENTED_WORKFLOW_ONLY
+
+
+AUDIT = {"audit_id": 1, "timestamp": "2026-11-01T09:00:00Z", "decision_id": "DEC-1", "actor": "orchestrator",
+         "action": "transition", "previous_state": "COMPLIANCE_CHECKED", "new_state": "PENDING_APPROVAL",
+         "input_summary": "", "output_summary": "", "rule_set_version": None, "analyzer_id": None,
+         "analyzer_version": None, "variant_id": None, "run_id": None, "dossier_version": None,
+         "source": "trace_workflow", "authoritative": None, "model_name": None}
+
+
+def test_audit_entry_accepts_trace_workflow_for_a_pure_state_transition() -> None:
+    assert MODELS["AuditEntry"].model_validate(AUDIT).source == Source.TRACE_WORKFLOW
+
+
+def test_audit_entry_rejects_trace_workflow_without_a_state_transition() -> None:
+    with pytest.raises(ValidationError, match="trace_workflow"):
+        MODELS["AuditEntry"].model_validate({**AUDIT, "previous_state": None, "new_state": None, "action": "login"})
+
+
+@pytest.mark.parametrize("source", ["user_input", "simulated"])
+def test_audit_entry_summarizing_a_record_keeps_its_source(source: str) -> None:
+    data = {**AUDIT, "source": source, "previous_state": None, "new_state": None, "action": "edit_variant"}
+    assert MODELS["AuditEntry"].model_validate(data).source == source
 
 
 @pytest.mark.parametrize("name", sorted(EXAMPLES))

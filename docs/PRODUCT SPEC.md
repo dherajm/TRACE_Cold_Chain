@@ -418,7 +418,7 @@ All network data in the MVP comes from the simulated dataset `sim-network-v1`, w
 
 ### 7.7 Decision dossier
 
-The dossier is generated for every run of the decision variant. The decision's current dossier is the one from that variant's latest valid run.
+A dossier is generated and validated in every run (FR-DOS-01), so non-decision variants can be compared and checked (FR-WS-06, FR-WS-07, FR-WS-14). The decision's current dossier is the one from the decision variant's latest valid run; only that dossier is approvable (FR-WS-10).
 
 | # | Section | Content |
 |---|---------|---------|
@@ -758,7 +758,7 @@ Input schema for `transport_disruption`. Accepted bases for required inputs: `us
 | `original_arrival_day`, `delay_days` | integer days | No | `delay_days` is never defaulted. |
 | `opening_inventory`, `daily_demand`, `safety_stock` | integers, inventory units (per day for demand) | Yes | |
 | `scheduled_receipts` | list of (day, quantity) | Yes; may be an explicitly empty list | |
-| `shipment_quantity`, `packaging_profile` | integers | No | Needed for cost (TC-01). If unknown, cost is `unknown`. |
+| `shipment_quantity`, `packaging_profile` | integers | Yes when a route plan is given; "unknown" is an accepted answer | Needed for cost (TC-01). If unknown, cost is `unknown`, citing the answer as its input. |
 | `mode_selection` | subset of {air, ocean, road, rail, multimodal} | No | Default: all modes that have profiles. |
 | `disruptions`, `weather_conditions`, `temperature_excursions`, `season`, ambient overrides | §7.6 | No | |
 | `candidate_options`, `quotes`, rate and fee overrides | §7.6, §9.6 | No | |
@@ -1553,6 +1553,7 @@ The MVP is accepted when every criterion in §15.1 to §15.5 passes with automat
 | Output references and record paths are RFC 6901 JSON Pointers (§7.1; AGENT_CONTRACTS.md P-07). | Dot paths were ambiguous for IDs containing dots. | None. No calculation or expected value changed. |
 | Derived-fact traces (owner decision, 2026-10-31): `SEN-DER-01` (FR-SEN-11), owned by the Scenario Interpreter, version `interpreter_derivation_version` = `sen-derivation-v1` (added to ARCH-09); traced at `/derived_inputs/<input name>` in the run outputs. | A derived fact used in a dossier claim needs a derivation trace (FR-DOS-02, FR-TRC-01). | None. No derivation, calculation, or expected value changed. |
 | Traces and run outputs (owner decisions, 2026-10-31): one authoritative run trace; trace IDs derived from output pointers; run-output collections keyed by ID where membership varies; `REC-RANK-07` (rank assignment, §10.7), `CMP-AGG-01` (FR-GDP-03), and `ttce-quote-v1` (§9.6) with `compliance_engine_version` added to ARCH-09; AC-43 distinguishes calculated numbers from direct inputs. | Stable, reproducible pointers and trace IDs for every output; one owner and version for every rule. | AC-43 clarified. No calculation, ranking, or expected value changed. |
+| M7 closeout (owner decisions D1 to D6, 2026-11-01): supply-option compliance data is one record per option with the attributes the nine rules read (D1); a supplier is read for `alternate_supplier` and `expedite`, the transferring site for `stock_transfer`, and all nine rules still apply (D2); `shipment_quantity` and `packaging_profile` are required with a route plan, "unknown" accepted (D3); the declared supply-option list is an input, so "no candidates" cites it (D4); a dossier in every run (D5, §7.7); section 10 rendered from the audit log when the dossier is read, outside the hash (D6). | Close AGENT_CONTRACTS.md P-25, C-02, C-05, and the two D-E2 exceptions, so AC-03, AC-19, and AC-23 can be met. | §7.7 sentence and §10.4 shipment row amended. No formula, ranking rule, golden value, or acceptance criterion changed. |
 
 **Unchanged:** inventory conventions and golden values (§8, §11.1, EC-CLK-01 to EC-CLK-16), insulin options and ranking, approval, audit, and provenance safety rules, demo authentication, and SAP integration boundaries.
 

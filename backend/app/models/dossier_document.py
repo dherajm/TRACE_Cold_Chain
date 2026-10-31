@@ -4,8 +4,10 @@
 until M8 builds `AnalyzerRunOutput` and M9 the scenario record and audit log, it
 carries the contract outputs that exist (the TTCE result, baseline arrival and
 impact, Planner and Compliance results, the recommendation, the trace, and the
-scenario's facts with its declared type). Section 10 (audit history) is "Not
-available" until the M9 audit log exists; it is outside the hash (ADR-09B).
+scenario's facts with its declared type). Section 10 (audit history) is shown
+from `audit_history` when given, and is otherwise "Not available"; it is outside
+the hash (ADR-09B), and the orchestrator re-renders it when the dossier is read
+(`app.dossier.builder.with_audit_history`, owner decision D6, 2026-11-01).
 
 Claims are built here so that both the Dossier Builder and an analyzer's dossier
 content can make them without importing each other. A claim's references are
@@ -32,6 +34,7 @@ from app.models.common import (
     Source,
     UtcTimestamp,
 )
+from app.models.audit import AuditEntry
 from app.models.compliance import ComplianceResult
 from app.models.dossier import ClaimReferences, MaterialClaim
 from app.models.evidence import EvidenceRecord
@@ -120,6 +123,7 @@ class DossierRequest(ContractModel):
     trace: list[TraceEntry]
     versions: VersionSet
     required_acknowledgements: list[NonBlank]
+    audit_history: list[AuditEntry] | None  # section 10; None until the M9 audit log exists (D6)
     now: UtcTimestamp
 
     @model_validator(mode="after")

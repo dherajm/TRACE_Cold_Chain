@@ -1,4 +1,8 @@
-"""The nine rules of `gdp_cold_chain_demo` v2 for transport alternatives (spec §10.8; CLAUDE.md §6; contracts §7.5).
+"""The nine rules of `gdp_cold_chain_demo` v2 (spec §10.8; CLAUDE.md §6; contracts §7.5).
+
+Transport alternatives are evaluated directly, supply options through an adapter
+view (`app.compliance.boundary`, owner decision D1); the only additions for them
+are the parties GDP-PARTNER-01 reads and the sites GDP-PARTNER-02 reads (D2).
 
 A hackathon demonstration aligned with the intent of the EU GDP guidelines. It
 is not validated regulatory logic; any real use needs review by a qualified
@@ -138,7 +142,7 @@ def temp_04(subject: _TransportSubject, limits: _Thresholds) -> _RuleResult:
 
 
 def partner_01(subject: _TransportSubject, limits: _Thresholds) -> _RuleResult:
-    """Every carrier on the route is qualified."""
+    """Every carrier on the route is qualified, and so is a supply option's supplier (D2)."""
     if (empty := _no_legs(GDP_PARTNER_01, subject)) is not None:
         return empty
     missing, failures = [], []
@@ -147,7 +151,13 @@ def partner_01(subject: _TransportSubject, limits: _Thresholds) -> _RuleResult:
             missing.append(f"leg {leg.leg_index} carrier qualification unknown")
         elif leg.carrier.qualified is not True:
             failures.append(f"carrier {leg.carrier.carrier_id} on leg {leg.leg_index} is not qualified")
-    return _verdict(GDP_PARTNER_01, missing, failures, "every carrier is qualified")
+    for label, party in subject.parties:
+        if party is None or party.qualified is None:
+            missing.append(f"{label} qualification unknown")
+        elif party.qualified is not True:
+            failures.append(f"{label} {party.carrier_id} is not qualified")
+    met = "every carrier and supplier is qualified" if subject.parties else "every carrier is qualified"
+    return _verdict(GDP_PARTNER_01, missing, failures, met)
 
 
 def partner_02(subject: _TransportSubject, limits: _Thresholds) -> _RuleResult:
@@ -164,7 +174,13 @@ def partner_02(subject: _TransportSubject, limits: _Thresholds) -> _RuleResult:
                 missing.append(f"GDP authorization of the handling node on leg {leg.leg_index} unknown")
             elif node.gdp_authorized is not True:
                 failures.append(f"handling node {node.node_id} is not GDP-authorized")
-    return _verdict(GDP_PARTNER_02, missing, failures, "every handling node is GDP-authorized")
+    for label, site in subject.sites:
+        if site is None or site.gdp_authorized is None:
+            missing.append(f"GDP authorization of the {label} unknown")
+        elif site.gdp_authorized is not True:
+            failures.append(f"{label} {site.node_id} is not GDP-authorized")
+    met = "every site is GDP-authorized" if subject.sites else "every handling node is GDP-authorized"
+    return _verdict(GDP_PARTNER_02, missing, failures, met)
 
 
 def transit_01(subject: _TransportSubject, limits: _Thresholds) -> _RuleResult:

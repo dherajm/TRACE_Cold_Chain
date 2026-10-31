@@ -96,7 +96,7 @@ def _profile(profile: RouteProfile) -> _RouteProfile:
 
 def to_kernel_request(request: TtceRequest) -> _TtceRequest:
     shipment = request.shipment
-    packaging = None if shipment is None else value_of(shipment.packaging_profile)
+    packaging = value_of(shipment.packaging_profile)
     return _TtceRequest(
         ready_day=value_of(request.ready_day),
         current_node=value_of(request.current_node),
@@ -114,7 +114,7 @@ def to_kernel_request(request: TtceRequest) -> _TtceRequest:
         weather_conditions=tuple(
             _WeatherCondition(c.element_id, value_of(c.start_day), value_of(c.duration_days), c.condition_code)
             for c in request.weather_conditions),
-        shipment=None if shipment is None else _Shipment(
+        shipment=_Shipment(
             quantity=value_of(shipment.quantity),
             packaging_profile=UNKNOWN if packaging == UNKNOWN else _PackagingProfile(**packaging)),
         quotes=tuple(

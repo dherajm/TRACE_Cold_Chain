@@ -3,7 +3,7 @@
 `RunOutputs` is the document every run-output pointer addresses (P-07) and the
 position catalogue covers (`app.models.output_layout`). It holds values only;
 the run's single trace (L-2) and its dossier live on the run record, which is
-built later (the dossier's run cardinality waits on C-02).
+built later. Every run builds and validates a dossier (C-02, owner decision D5, 2026-11-01).
 
 Checked here: the transport section note is given exactly when there are no
 transport estimates (FR-TRN-09); exactly one rule pack is selected and the

@@ -24,7 +24,6 @@ from app.models.provenance import InputRef, InputValue
 from app.models.run_outputs import NO_ROUTE_PLAN_NOTE, AnalyzerRunOutput, RulePackSelection, RunOutputs
 from app.models.traces import trace_id_for
 from app.recovery.rules import RECOVERY_RULE_TABLE
-from app.recovery.trace import PlannerOutputBlocked
 from app.traces.builder import build_trace
 from app.traces.positions import validate_run_trace
 from app.traces.registry import compose_rule_versions
@@ -54,6 +53,7 @@ def inputs(**changes: Any) -> TransportRunInputs:
     values: dict[str, Any] = {
         "transport": lift(_variant("V1"), {}), "direct_arrival": None, "opening_inventory": _fact(6000, "f-opening"),
         "daily_demand": _fact(500, "f-demand"), "safety_stock": _fact(1000, "f-safety"), "scheduled_receipts": [],
+        "supply_option_list": _fact([], "f-supply_options"), "supply_options": [],
         "rule_pack_selection": [RulePackSelection(**PACK)], "versions": VERSIONS}
     return TransportRunInputs(**{**values, **changes})
 
@@ -126,7 +126,7 @@ def test_no_current_plan_and_no_direct_arrival_is_refused() -> None:
 
 
 @pytest.mark.parametrize("arrival", ["direct", "derived", "unknown"])
-def test_without_a_route_plan_no_candidates_stays_blocked_by_d_e2(arrival: str) -> None:
+def test_d4_without_a_route_plan_or_options_the_result_is_no_candidates(arrival: str) -> None:
     facts = derived_facts(9, 6)  # AC-19 inputs: opening 3,000, demand 250, safety stock 500
     prior, sources = derivation_trace_drafts(facts, prefix=DERIVED_INPUTS), derivation_input_sources(facts)
     if arrival == "derived":
@@ -138,8 +138,18 @@ def test_without_a_route_plan_no_candidates_stays_blocked_by_d_e2(arrival: str) 
         given = direct(15 if arrival == "direct" else "unknown")
     run = inputs(transport=None, direct_arrival=given, opening_inventory=_fact(3000, "f-opening"),
                  daily_demand=_fact(250, "f-demand"), safety_stock=_fact(500, "f-safety"))
-    with pytest.raises(PlannerOutputBlocked, match="D-E2"):
-        run_transport(run, prior=prior, prior_sources={**sources, ("fact", "f-arrival"): Source.USER_INPUT}, build=build)
+    result = run_transport(run, prior=prior, prior_sources={**sources, ("fact", "f-arrival"): Source.USER_INPUT},
+                           build=build)
+    recovery = result.output.recovery
+    assert (recovery.status, recovery.candidates, recovery.cost_comparability) == ("no_candidates", {}, None)
+    assert not any(d.output_ref.startswith("/analyzer_output/recovery") for d in result.drafts)  # D4: nothing ranked
+    assert result.output.transport_section_note == "Not available: no route plan in this scenario"
+    impact = result.output.baseline_impact
+    if arrival == "unknown":
+        assert impact.status == "unknown"  # type: ignore[union-attr]
+    else:  # AC-19 golden values (A = 15)
+        assert (impact.days_of_cover.value, impact.breach_day.value, impact.stockout_day.value,  # type: ignore[union-attr]
+                impact.uncovered_days.value, impact.total_unmet_demand.value) == (12, 11, 13, 2, 500)  # type: ignore[union-attr]
 
 
 def test_a_derived_arrival_read_by_its_fact_id_is_refused() -> None:

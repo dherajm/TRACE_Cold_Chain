@@ -1,0 +1,44 @@
+{
+  "description": "Insulin fixture supply options (spec §11.1) as D1 records. Type, quantity, and arrival are from the spec; the fixture gives no costs, so each is unknown. The spec states every GDP attribute passes, including GDP-TEMP-04, except that OPT-B's supplier is not on the qualified list; the concrete IDs, TCU ranges, durations, ambient ranges, and usage hours below are fixture choices that satisfy that statement. Simulated data.",
+  "options": [
+    {
+      "option_id": "OPT-A", "option_type": "stock_transfer", "quantity": 1260, "arrival_day": 8, "cost": "unknown",
+      "compliance": {
+        "supplier": null,
+        "carrier": {"carrier_id": "CAR-SITE-B", "qualified": true},
+        "source_site": {"site_id": "SITE-B", "gdp_authorized": true},
+        "receiving_site": {"site_id": "SITE-DEST", "gdp_authorized": true},
+        "tcu": {"tcu_id": "TCU-INS-A", "product_min_c": 2, "product_max_c": 8, "ambient_min_c": -10, "ambient_max_c": 40,
+                "validated_duration_hours": 72, "monitoring": true},
+        "expected_ambient_min_c": 10, "expected_ambient_max_c": 25, "declared_tcu_usage_hours": 24,
+        "excursions": [], "released": true, "batch_traceable": true
+      }
+    },
+    {
+      "option_id": "OPT-B", "option_type": "alternate_supplier", "quantity": 1500, "arrival_day": 7, "cost": "unknown",
+      "compliance": {
+        "supplier": {"supplier_id": "SUPPLIER-X", "qualified": false},
+        "carrier": {"carrier_id": "CAR-SUP-X", "qualified": true},
+        "source_site": null,
+        "receiving_site": {"site_id": "SITE-DEST", "gdp_authorized": true},
+        "tcu": {"tcu_id": "TCU-INS-B", "product_min_c": 2, "product_max_c": 8, "ambient_min_c": -10, "ambient_max_c": 40,
+                "validated_duration_hours": 96, "monitoring": true},
+        "expected_ambient_min_c": 10, "expected_ambient_max_c": 25, "declared_tcu_usage_hours": 48,
+        "excursions": [], "released": true, "batch_traceable": true
+      }
+    },
+    {
+      "option_id": "OPT-C", "option_type": "expedite", "quantity": 420, "arrival_day": 11, "cost": "unknown",
+      "compliance": {
+        "supplier": {"supplier_id": "SUPPLIER-CURRENT", "qualified": true},
+        "carrier": {"carrier_id": "CAR-EXPRESS", "qualified": true},
+        "source_site": null,
+        "receiving_site": {"site_id": "SITE-DEST", "gdp_authorized": true},
+        "tcu": {"tcu_id": "TCU-INS-C", "product_min_c": 2, "product_max_c": 8, "ambient_min_c": -10, "ambient_max_c": 40,
+                "validated_duration_hours": 48, "monitoring": true},
+        "expected_ambient_min_c": 10, "expected_ambient_max_c": 25, "declared_tcu_usage_hours": 12,
+        "excursions": [], "released": true, "batch_traceable": true
+      }
+    }
+  ]
+}
