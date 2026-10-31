@@ -217,3 +217,19 @@ def test_checker_detects_violations(tmp_path: Path) -> None:
     assert [v for v in hits("app.main") if "app.engines" in v] and not [v for v in hits("app.main") if "app.orchestrator" in v]
     assert hits("app.orchestrator.service") == []
     assert hits("app.adapters.simulated") == []
+
+
+@pytest.mark.parametrize(
+    ("package", "expected"),
+    [("app.dossier", {"app.dossier.canonical", "app.dossier.validator"}), ("app.traces", {"app.traces.builder"})],
+)
+def test_dossier_and_traces_are_pure_and_import_only_models(package: str, expected: set[str]) -> None:
+    # Pure (contracts §10.2); each depends only on models (architecture §16.2), not on the other.
+    graph = scan(APP_DIR)
+    modules = {m for m in graph if _within(m, package)}
+    assert expected <= modules
+    for module in modules:
+        for target in graph[module]:
+            assert (_is_stdlib(target) and not any(_within(target, m) for m in IMPURE_STDLIB)) or _within(
+                target, "app.models"
+            ) or _within(target, "pydantic") or _within(target, package), (module, target)
