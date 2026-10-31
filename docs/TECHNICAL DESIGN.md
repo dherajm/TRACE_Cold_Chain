@@ -1004,7 +1004,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | **M7 Traces and Dossier** | 7 | `traces/`, `dossier/` | M2 to M5 | `unit/dossier`, `unit/traces` | AC-23, EC-DOS-*, EC-TRC-01 | C-01, C-02 (D5), C-08, C-11, P-25 / C-05 (D1, D2), P-40, P-51 resolved; C-10 decided, D-E2 open with its M7 exceptions resolved (D3, D4); `TraceEntry`, `MaterialClaim`, `Dossier`, `DossierRequest` (M7 form), `build_dossier`, `validate_dossier`, and `compute_dossier_version` built for transport alternatives and supply options; **M7 closeout (2026-11-01):** EC-DOS-04 cost note, `AuditEntry` and section 10 (D6, `with_audit_history`), insulin AC-02/AC-03/AC-23 and AC-19/EC-REC-01 through the contract path, AC-11, AC-15, AC-34, AC-43, EC-DOS-01, EC-DOS-02 cited (`regression/test_m7_acceptance.py`, `test_supply_contract.py`); an adapter (`profile_parameter`) supply option's dossier claims are blocked until the owner decides how they are cited; interpreter-derived facts are traced by `SEN-DER-01` at `/derived_inputs/<name>` (batch 7C) and claimed through that entry; claim IDs derived from section and key (owner decision 2026-10-31, an ADR-25 exception like T-1); section 10 entries come from the M9 audit log. EC-DOS-03 and the PENDING_APPROVAL part of AC-23 and AC-04 are M9. P-40 resolved (owner-directed). |
 | **M8 Simulation Workspace** | 8 | `workspace/` (`variants.py`, `edits.py`, `changes.py`, `compare.py`, `runs.py`), analyzer `controls.py`, `inputs.py`, `required_data.py`, `run.py`, `adapters/simulated.py`, `data/simulated/` | M2 to M7 | `regression/test_workspace.py`, `test_dataset_run.py`, `analyzers/` | AC-29, AC-31, AC-32, AC-35 to AC-39, AC-41, AC-42 | **Complete (2026-11-01)** except the Should items (replay FR-WS-08 / AC-40 / EC-WS-05, FR-WS-16), which are deferred. Owner decisions (owner, 2026-11-01): P-31, P-32, P-33, P-18, ADR-10, AC-29 `changed_outputs` semantics, excursions required with a route plan, current-plan exclusion refused (422), workspace inputs (`excluded_profile_ids`, `rate_overrides`, `quotes`). Persistence, locking, audit, and ADR-23 are M9. |
 | **M9 Orchestrator, persistence, audit, auth** | 9 | `orchestrator/` (incl. `persistence/`, `pipeline.py`, `codec.py`), `auth/`, `models/decision.py` | M1 to M8 | `tests/orchestrator/` | AC-04 to AC-09, AC-18, AC-23 (PENDING_APPROVAL part), AC-25, EC-DOS-03, EC-WS-07 | **Complete (2026-11-01).** Owner decisions approved: ADR-05/06/07 (SQLite, one transaction per use case, audit in the same database), ADR-08, ADR-22 / P-41, ADR-23, ADR-31 / P-36, ADR-32, P-44. P-43 and C-07 status codes are for M10; the HTTP API is M10. |
-| **M10 API** | 10 | `api/`, `main.py` | M9 | `api/`, `e2e/` | AC-11, AC-16, AC-19, AC-44, AC-45, AC-46 to AC-49 | **ADR-15, ADR-16 / P-42, P-43, ADR-33, C-07**; returned records carry `source` per C-10 (decided; D-E2 open); AC-11 as amended. |
+| **M10 API** | 10 | `api/` (`routes.py`, `errors.py`, `views.py`), `main.py`, `orchestrator/factory.py` | M9 | `tests/api/`, `tests/unit/test_main.py` | Spec §15.1 to §15.5 through HTTP: AC-04 to AC-09, AC-18, AC-25, FR-API-19, FR-API-20, FR-AUTH-03 to FR-AUTH-10, EC-AUTH-10 | **Complete (2026-11-01, Phase 4 steps 23, 24, 26, 27).** Every Must row of §7.2; rows 25 (Optional), 27, 28 (Should) not built. Owner decisions approved: ADR-15 (error body), ADR-16 / P-42 (404), ADR-17 (sync handlers), ADR-20 (no list endpoint), ADR-33 (`app/api/` routers), P-15, P-37 (422), P-43 (409 / 422 / 422), C-07 (422). Statuses live in one table, `models/errors.py::ERROR_STATUS`. Step 26: the affected shipment's dataset record becomes simulated adapter facts (FR-SEN-13). |
 | **M11 Frontend** | 11 | `frontend/src/` | M10 | Vitest logic tests; `scripts/offline_smoke.md` | AC-12; FR-UI-01 to FR-UI-16 | **ADR-12, ADR-13, ADR-14, ADR-18, ADR-24, ADR-34** (owner confirmation). |
 | **M12 Should items** | 12 | `workspace/replay.py`, run list, comparison appendix | M10, M11 | AC-40, EC-WS-05 | FR-WS-08, FR-WS-16, FR-API-21, FR-UI-18 | — |
 | **G1 SAP Generative AI Hub (gated)** | 13 | `llm/` real client, optional requirements file | M10; the `CLAUDE.md` §10.2 gate | Mocked tests; one manual verification record | FR-LLM-*, EC-LLM-* | Verification evidence; ADR-21 / P-45 for proposals and summaries |
@@ -1087,7 +1087,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | C-04 | FR-TTC-05 "HTTP 422" for a pure engine | Owner (low risk) | Validate at the workspace and intake boundary (ADR-19); the engine checks a precondition | `workspace/edits.py` | — |
 | C-05 | Supply-option meanings without attribute names | **Resolved** (D1, D2, owner, 2026-11-01) | `SupplyOptionCompliance` (contracts §6.3) | `models/supply.py`, `compliance/boundary.py::supply_view`, `tests/fixtures/insulin_options.json` | M7 closeout (AC-03) |
 | C-06 | `unknown` literal vs. `null` | **Approved** | P-05 `TracedValue` + `null_meaning` convention; recorded in spec §7.1 and `CLAUDE.md` §8.1 | All affected value models | — |
-| C-07 | Non-compliant approval: 403 or 422 | Owner | 422 | `api/errors.py` | M10 |
+| C-07 | Non-compliant approval: 403 or 422 | **Approved** (owner, 2026-11-01) | 422 | `api/errors.py` | M10 |
 | C-08 | Stock-out Clock lacks rule IDs | **Approved** (owner, 2026-10-31) | `CLK-01` projection and horizon roll-forward, `CLK-02` days of cover, `CLK-03` breach day, `CLK-04` stock-out day, `CLK-05` last fully covered day, `CLK-06` uncovered days, total unmet, minimum inventory, `CLK-07` `S(d)` quantity, needed-by, prevents, `CLK-08` `K(d)` quantity, needed-by, maintains; rule version `clock-v1` (spec §8.3). This supersedes the earlier ten-ID proposal. | `engines/stockout/rules.py` | — |
 | C-09 | `rule_set_version` vs. pack version | **Approved** (owner, 2026-10-31) | Pack version (`v2`) identifies rules; `rule_set_version` identifies the threshold config file version; both recorded. GDP-* trace entries carry `rule_pack_version`, with thresholds as `config` inputs identified by `rule_set_version` | `VersionSet`, audit, traces | — |
 | C-10 | `source` for TRACE-computed records | **Approved except D-E2** (owner, 2026-10-31) | Direct vs. propagated source; complete data dependencies; configuration excluded; `trace_workflow` for workflow-only records (AC-11 amended); decision record and pure state-transition audit entries `trace_workflow`. D-E2 open: M2–M5 finding recorded (`tests/regression/test_unknown_inputs.py`); revisit in M8; `propagate_source` fails closed; non-blocking for M7. SAP precedence separate. | `models/provenance.py::propagate_source`, `orchestrator/provenance.py` | — |
@@ -1111,7 +1111,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | P-12 | `dataset_ref` | TD | Contracts' recommendation | — |
 | P-13 | Multiple keyword matches | TD | Return all; user confirms | — |
 | P-14 | Question templates | TD | One per input type plus conflict, type, analyzer choice | — |
-| P-15 | Unknown `question_id` | Owner | 422 | M6 |
+| P-15 | Unknown `question_id` | **Approved** (owner, 2026-11-01) | 422 | M6 |
 | P-16 | Schema type vocabulary | TD | §1.2 primitives | — |
 | P-17 | "One of" inputs | TD | `required_group` | — |
 | P-18 | `required_data` | **Approved** (owner, 2026-11-01) | Entity type + IDs (`None`: all of the type) | M8 batch 8B |
@@ -1133,13 +1133,13 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | P-34 | Web source | Owner | Locator is an `http(s)` URL | M6 |
 | P-35 | Excerpt length | TD | Config value (e.g., 500 characters) | — |
 | P-36 | Verification storage | **Approved** (owner, 2026-11-01) | Separate verification events | M9 |
-| P-37 | Verify simulated evidence | Owner | 422 | M6 |
+| P-37 | Verify simulated evidence | **Approved** (owner, 2026-11-01) | 422 | M6 |
 | P-38 | Simulated-only evidence basis | Owner | `simulated` | M6 |
 | P-39 | Superseded evidence | Owner | Only current records count | M6 |
 | P-40 | Claim kinds | **Approved** (owner-directed, 2026-10-31) | `ClaimKind` = exactly the spec §7.7 list | — |
 | P-41 | Stuck pre-approval decisions | **Approved** (owner, 2026-11-01) | Allow `WITHDRAWN` from `DETECTED` to `COMPLIANCE_CHECKED`; needs a spec §7.8 amendment | M9 |
-| P-42 | Unknown IDs | Owner (ADR-16) | 404 | M10 |
-| P-43 | Three status codes | Owner | 409 / 422 / 422 | M10 |
+| P-42 | Unknown IDs | **Approved** (owner, 2026-11-01) | 404 | M10 |
+| P-43 | Three status codes | **Approved** (owner, 2026-11-01) | 409 / 422 / 422 | M10 |
 | P-44 | Audit actions | **Approved** (owner, 2026-11-01) | §13.3 vocabulary | — |
 | P-45 | LLM proposal and summary triggers | Deferred | Define with G1 | G1 |
 | P-46 | `scenario_id` format | Owner | e.g., 1–64 characters `[A-Za-z0-9._-]` | M6 |
@@ -1167,12 +1167,12 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | ADR-12 | Frontend state | Pending Confirmation | Owner | Built-in React state | M11 |
 | ADR-13 | Navigation | Pending Confirmation | Owner | View state | M11 |
 | ADR-14 | Chart | Pending Confirmation | Owner | SVG | M11 |
-| ADR-15 | Error body and codes | Pending Confirmation | Owner | §13.1, §13.2 | M10 |
-| ADR-16 | Unknown IDs | Pending Confirmation | Owner | 404 | M10 |
-| ADR-17 | Sync handlers | Recommended | TD | Adopted | — |
+| ADR-15 | Error body and codes | **Approved** (owner, 2026-11-01) | Owner | §13.1, §13.2 | M10 |
+| ADR-16 | Unknown IDs | **Approved** (owner, 2026-11-01) | Owner | 404 | M10 |
+| ADR-17 | Sync handlers | **Approved** (owner, 2026-11-01) | TD | Adopted | — |
 | ADR-18 | Serving frontend | Pending Confirmation | Owner | Vite dev server for the demo | M11 |
 | ADR-19 | FR-TTC-05 placement | Recommended | Owner (low risk) | = C-04 | — |
-| ADR-20 | List endpoint gap | Pending Confirmation (gap) | Owner | No list endpoint in the MVP; the UI keeps session IDs | — |
+| ADR-20 | List endpoint gap | **Approved** (owner, 2026-11-01) | Owner | No list endpoint in the MVP; the UI keeps session IDs | — |
 | ADR-21 | LLM triggers | Pending Confirmation (gap) | Deferred | = P-45 | G1 |
 | ADR-22 | Pre-approval exit | **Approved** (owner, 2026-11-01) | Owner | = P-41 | M9 |
 | ADR-23 | Evidence and non-decision variants | **Approved** (owner, 2026-11-01) | Owner | Recalculate on the next edit only | M8 |
@@ -1185,7 +1185,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | ADR-30 | Append-only facts | Recommended | TD | Adopted (§8.2) | — |
 | ADR-31 | Verification storage | **Approved** (owner, 2026-11-01) | Owner | = P-36 | M9 |
 | ADR-32 | Decision-variant permission | **Approved** (owner, 2026-11-01) | Owner | Any role, audited | M9 |
-| ADR-33 | Route layout | Pending Confirmation | Owner | `app/api/` routers | M10 |
+| ADR-33 | Route layout | **Approved** (owner, 2026-11-01) | Owner | `app/api/` routers | M10 |
 | ADR-34 | Frontend types | Pending Confirmation | Owner | Hand-written TypeScript types | M11 |
 | ADR-35 | Env variable names | Pending Confirmation | Owner | §12.1 `TRACE_`-prefixed names | M1 |
 

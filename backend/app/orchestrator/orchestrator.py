@@ -29,7 +29,7 @@ from typing import Any
 
 from app.adapters.simulated import SimulatedDataAdapter
 from app.analyzers.base import _schema_ref
-from app.analyzers.transport_disruption.controls import control_catalog
+from app.analyzers.transport_disruption.controls import CATALOG, control_catalog
 from app.analyzers.transport_disruption.inputs import RunInputsInvalid
 from app.analyzers.transport_disruption.run import TransportRunError
 from app.analyzers.transport_disruption.schema import INPUT_SCHEMA
@@ -46,15 +46,15 @@ from app.interpreter.boundary import to_fact
 from app.interpreter.intake import _IntakeContext, _interpret, _InterpretResult
 from app.interpreter.keywords import _KeywordTable
 from app.models.audit import AuditEntry
-from app.models.common import DecisionState, Id, Role, ScenarioType, Source, changed
+from app.models.common import Basis, Confirmation, DecisionState, ExtractionMethod, Id, Role, ScenarioType, Source, changed
 from app.models.compliance import RulePackConfig
 from app.models.decision import AnalyzerRef, Approval, AuditPointer, DecisionRecord, Execution
 from app.models.dossier_document import Dossier, DossierBlocked
-from app.models.errors import ContractError
+from app.models.errors import ContractError, status_of
 from app.models.evidence import EvidenceRecord
 from app.models.reference import DataRequest
 from app.models.routing import EvaluatedControl
-from app.models.scenario import _Scenario
+from app.models.scenario import _Fact, _Scenario
 from app.models.workspace import ComparisonView, EffectiveInputs, InputEdit, Run, Variant, Workspace, effective_inputs
 from app.orchestrator import state_machine
 from app.orchestrator.codec import dumps_scenario, loads_scenario
@@ -62,6 +62,7 @@ from app.orchestrator.locks import LockRegistry
 from app.orchestrator.persistence import repositories as repo
 from app.orchestrator.persistence.database import Database
 from app.orchestrator.pipeline import PipelineResult, run_pipeline
+from app.orchestrator.versions import run_versions
 from app.router.registry import _AnalyzerRegistry
 from app.router.routing import _route
 from app.workspace.compare import compare
@@ -72,10 +73,8 @@ from app.workspace.variants import create_variant, create_workspace, reset_varia
 S = DecisionState
 ALL_DATA = [DataRequest(entity_type=t, ids=None) for t in  # type: ignore[arg-type]
             ("carrier", "climate_profile", "node", "route_profile", "segment", "shipment", "tcu")]
+ADAPTER = "simulated_data_adapter"
 RUN_FAILURES = (RunInputsInvalid, TransportRunError, TtcePreconditionViolated, ComplianceContractViolated, DossierBlocked)
-STATUS = {"UNAUTHENTICATED": 401, "FORBIDDEN": 403, "INVALID_TRANSITION": 409, "STALE_DOSSIER_VERSION": 409,
-          "CONCURRENT_MODIFICATION": 409, "IDEMPOTENCY_CONFLICT": 409, "OPEN_DECISION_EXISTS": 409, "VARIANT_LOCKED": 409,
-          "NOT_FOUND": 404, "AUDIT_WRITE_FAILED": 500, "RULE_PACK_UNAVAILABLE": 500}
 
 
 class DomainError(Exception):
@@ -84,7 +83,7 @@ class DomainError(Exception):
     def __init__(self, code: str, message: str, field: str | None = None) -> None:
         super().__init__(message)
         self.error = ContractError(code=code, field=field, message=message)
-        self.status = STATUS.get(code, 422)
+        self.status = status_of(code)
 
 
 @dataclass(frozen=True)
@@ -188,10 +187,27 @@ class DecisionOrchestrator:
             raise DomainError("NOT_FOUND", f"no scenario {scenario_id}")
         return loads_scenario(row["scenario_json"])
 
-    def _intake_context(self, ctx: ExecutionContext) -> _IntakeContext:
+    def _intake_context(self, ctx: ExecutionContext, shipment_id: Any = None) -> _IntakeContext:
         return _IntakeContext(schemas=self.schemas, recognized_types=tuple(t for t in ScenarioType if t != ScenarioType.OTHER),
-                              keyword_table=self.keyword_table, adapter_facts=(), coverage_findings=(),
-                              actor_id=ctx.actor_id, now=ctx.now, ids=self.ids, data_origin="user")
+                              keyword_table=self.keyword_table, adapter_facts=self._adapter_facts(shipment_id, ctx),
+                              coverage_findings=(), actor_id=ctx.actor_id, now=ctx.now, ids=self.ids, data_origin="user")
+
+    def _adapter_facts(self, shipment_id: Any, ctx: ExecutionContext) -> tuple[_Fact, ...]:
+        """FR-SEN-13: the affected shipment's dataset record as simulated adapter facts, re-supplied on every intake
+        call. Its quantity and packaging satisfy a route plan's shipment inputs (D3); a user fact with another value
+        is a conflict the clarification loop resolves. IDs are stable per shipment and input."""
+        if not isinstance(shipment_id, str):
+            return ()
+        record = next((s for s in self.adapter.load([DataRequest(entity_type="shipment", ids=None)]).shipments
+                       if s.shipment_id == shipment_id), None)
+        if record is None:
+            return ()
+        values = (("shipment_quantity", record.quantity, "inventory_units"),
+                  ("packaging_profile", record.packaging_profile.model_dump(mode="json"), None))
+        return tuple(_Fact(fact_id=f"adapter:{shipment_id}:{name}", name=name, value=value, unit=unit,
+                           basis=Basis.SIMULATED, evidence_ids=(), extraction_method=ExtractionMethod.ADAPTER,
+                           confirmation=Confirmation.CONFIRMED, entered_by=ADAPTER, entered_at=ctx.now,
+                           mapping_status="mapped") for name, value, unit in values)
 
     def _evidence(self, scenario_id: str) -> tuple[list[_EvidenceRecord], list[EvidenceRecord]]:
         """Effective evidence: stored records with their verification events applied (ADR-31)."""
@@ -210,7 +226,9 @@ class DecisionOrchestrator:
         """The scenario's usable facts as run inputs, each based on its linked evidence (FR-EVD-06, FR-EVD-07)."""
         by_id = {f.fact_id: f for f in scenario.facts}
         names = sorted({f.name for f in scenario.active_facts()})
-        usable = [to_fact(f, by_id) for name in names for f in scenario.usable_facts(name)]
+        # Usable facts that agree are no conflict (FR-SEN-13); prefer the user's over adapter data, as the interpreter does.
+        usable = [to_fact(min(found, key=lambda f: f.extraction_method == ExtractionMethod.ADAPTER), by_id)
+                  for name in names if (found := scenario.usable_facts(name))]
         known = {f.name for f in INPUT_SCHEMA}
         return self._with_evidence(effective_inputs(usable, [n for n in scenario.answered_unknown if n in known]),
                                    scenario.scenario_id)
@@ -272,7 +290,9 @@ class DecisionOrchestrator:
                     return self._decision(scenario_id)[0]  # idempotent replay (FR-SEN-14)
                 raise self._refuse("IDEMPOTENCY_CONFLICT", "this scenario_id was submitted with different content",
                                    decision_id=None, actor=ctx.actor_id, action="scenario.input_rejected")
-        result: _InterpretResult = _interpret(raw, self._intake_context(ctx))
+        given = raw.get("structured_facts") if isinstance(raw, Mapping) else None
+        shipment_id = (given.get("affected_shipment_id") or {}).get("value") if isinstance(given, Mapping) else None
+        result: _InterpretResult = _interpret(raw, self._intake_context(ctx, shipment_id))
         if result.errors or result.scenario is None:
             raise self._refuse(result.errors[0].code if result.errors else "FIELD_INVALID",
                                "; ".join(e.message for e in result.errors)[:300], decision_id=None, actor=ctx.actor_id,
@@ -364,8 +384,9 @@ class DecisionOrchestrator:
             scenario = self._scenario(decision_id)
             confirmed = None if type_confirmation is None else _TypeConfirmation(type_confirmation["scenario_type"],
                                                                                    type_confirmation.get("subtype"))
+            shipment_id = next((f.value for f in scenario.usable_facts("affected_shipment_id")), None)
             result = _apply_answers(scenario, [_Answer(**a) for a in answers], list(confirmations), confirmed,
-                                    self._intake_context(ctx))
+                                    self._intake_context(ctx, shipment_id))
             if result.errors or result.scenario is None:
                 raise self._refuse(result.errors[0].code, "; ".join(e.message for e in result.errors)[:300],
                                    decision_id=decision_id, actor=ctx.actor_id, action="clarification.answered",
@@ -580,6 +601,10 @@ class DecisionOrchestrator:
 
     def compare_variants(self, token: str | None, decision_id: str, variant_ids: Sequence[str]) -> ComparisonView:
         self._context(token)
+        record, _ = self._decision(decision_id)  # an unknown workspace is 404
+        own = {v.variant_id for v in repo.load_variants(self.db.read(), record.workspace_id)} if record.workspace_id else set()
+        if not set(variant_ids) <= own:
+            raise DomainError("FIELD_INVALID", "compare variants of this workspace only", "variant_ids")
         runs = [repo.latest_run(self.db.read(), v) for v in variant_ids]
         view = compare([r for r in runs if r is not None])
         if isinstance(view, ContractError) or None in runs:
@@ -684,6 +709,51 @@ class DecisionOrchestrator:
 
     # --- Reads ----------------------------------------------------------------------------------------------------------
 
+    def get_scenario(self, token: str | None, scenario_id: str) -> tuple[DecisionRecord, _Scenario]:
+        self._context(token)
+        return self._decision(scenario_id)[0], self._scenario(scenario_id)
+
+    def facts_of(self, scenario: _Scenario) -> list[Any]:
+        """The scenario's stored facts as contract `Fact`s (active ones), for views."""
+        by_id = {f.fact_id: f for f in scenario.facts}
+        return [to_fact(f, by_id) for f in scenario.active_facts()]
+
+    def verify_evidence_by_id(self, token: str | None, evidence_id: str) -> EvidenceRecord:
+        """`POST /evidence/{id}/verify`: verify, re-run the decision variant if needed, return the effective record."""
+        self._context(token)
+        scenario_id = repo.evidence_scenario(self.db.read(), evidence_id)
+        if scenario_id is None:
+            raise DomainError("NOT_FOUND", f"no evidence {evidence_id}")
+        self.verify_evidence(token, scenario_id, evidence_id)
+        return next(r for r in self._evidence(scenario_id)[1] if r.evidence_id == evidence_id)
+
+    def list_analyzers(self, token: str | None) -> list[dict[str, Any]]:
+        self._context(token)
+        catalog = [c.model_dump(mode="json") for c in CATALOG]
+        return [{"analyzer_id": ref.analyzer_id, "version": ref.version,
+                 "scenario_types": [t.value for t in ref.scenario_types], "subtypes": [t.value for t in ref.subtypes],
+                 "input_schema": [f.model_dump(mode="json") for f in ref.input_schema],
+                 "control_catalog_definition": catalog} for ref in self.schemas]
+
+    def network_dataset(self, token: str | None) -> dict[str, Any]:
+        """The simulated network, every record labelled simulated, with the dataset version."""
+        self._context(token)
+        data = self.adapter.load(ALL_DATA)
+        return {"dataset_version": data.dataset_version, "source": Source.SIMULATED.value,
+                **{name: [r.model_dump(mode="json") for r in getattr(data, name)]
+                   for name in ("nodes", "node_authorizations", "segments", "route_profiles", "tcus", "carriers",
+                                "climate_profiles", "shipments")}}
+
+    def health(self, *, llm_enabled: bool) -> dict[str, Any]:
+        """FR-API-19: no secrets, no user list."""
+        return {"status": "ok", "data_adapter": self.adapter.name,
+                "analyzers": [ref.analyzer_id for ref in self.schemas],
+                "dataset_version": self.adapter.dataset_version(),
+                "versions": run_versions(self.rule_pack, self.adapter.dataset_version()).model_dump(mode="json"),
+                "sap_genai_hub_enabled": llm_enabled, "auth_configured": bool(self.users),
+                "auth_mode": "demo"}
+
+
     def get_decision(self, token: str | None, decision_id: str) -> DecisionRecord:
         self._context(token)
         return self._decision(decision_id)[0]
@@ -694,7 +764,7 @@ class DecisionOrchestrator:
         record, _ = self._decision(decision_id)
         run = repo.load_run(self.db.read(), record.current_run_id or "")
         if run is None:
-            raise DomainError("NOT_FOUND", "this decision has no dossier yet")
+            raise DomainError("DOSSIER_NOT_AVAILABLE", f"no valid dossier yet in {record.state}")
         return with_audit_history(run.dossier, repo.load_audit(self.db.read(), decision_id), decision_id=decision_id)
 
     def get_run(self, token: str | None, run_id: str) -> Run:
@@ -706,5 +776,9 @@ class DecisionOrchestrator:
 
     def get_audit(self, token: str | None, decision_id: str) -> list[AuditEntry]:
         self._context(token)
+        self._decision(decision_id)  # ADR-16: an unknown decision is 404
         return repo.load_audit(self.db.read(), decision_id)
+
+    def has_scenario(self, scenario_id: str) -> bool:
+        return repo.load_scenario_row(self.db.read(), scenario_id) is not None
 

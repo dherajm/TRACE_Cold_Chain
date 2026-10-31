@@ -1580,7 +1580,7 @@ All codes are † (Recommended names). Statuses follow architecture §9.4.
 | P-12 | `dataset_ref` | Structure | `{product_id, current_node, destination_node, current_route_profile_id}` |
 | P-13 | Multiple keyword matches | Representation and handling | Return all suggestions; user confirms one |
 | P-14 | Question templates | Template set and wording | One template per input type, plus conflict, type, and analyzer-choice templates |
-| P-15 | Unknown `question_id` | Error and status | `UNKNOWN_REFERENCE`, 422 |
+| P-15 | Unknown `question_id` | Error and status | **Resolved** (owner, 2026-11-01): `UNKNOWN_REFERENCE`, 422 |
 | P-16 | Input-schema type vocabulary | Type names | Reuse the §1.2 primitives |
 | P-17 | "One of" requirements | Representation | `required_group` |
 | P-18 | `required_data` | Request structure | **Resolved** (owner-approved TD default, 2026-11-01): `DataRequest{entity_type, ids: list \| None}` (§3.4) |
@@ -1602,13 +1602,13 @@ All codes are † (Recommended names). Statuses follow architecture §9.4.
 | P-34 | Web source | How to identify one for `retrieved_at` | Locator is an `http(s)` URL |
 | P-35 | Excerpt length | Limit | Character limit set in config |
 | P-36 | Verification storage | Without mutating records | **Resolved** (owner, 2026-11-01): separate append-only verification events (ADR-31) |
-| P-37 | Verifying simulated evidence | Status code | 422 |
+| P-37 | Verifying simulated evidence | Status code | **Resolved** (owner, 2026-11-01): 422 |
 | P-38 | Values linked only to simulated evidence | Resulting basis | `simulated` |
 | P-39 | Superseded evidence | Whether it counts toward basis | Only current records count |
 | P-40 | Material-claim kinds | Vocabulary | **Resolved (2026-10-31, owner-directed):** `ClaimKind` = exactly the spec §7.7 list (`number`, `date`, `time`, `quantity`, `cost`, `duration`, `compliance_result`, `external_event_statement`) |
 | P-41 | Stuck pre-approval decisions | Exit transition | **Resolved** (owner, 2026-11-01): `WITHDRAWN` from `DETECTED` to `COMPLIANCE_CHECKED`; spec §7.8 amended |
-| P-42 | Unknown IDs | Status | 404 (architecture ADR-16) |
-| P-43 | Status codes for invalid transition, candidate not in dossier, dossier-invalid edit | Codes | 409, 422, 422 |
+| P-42 | Unknown IDs | Status | **Resolved** (owner, 2026-11-01): 404 |
+| P-43 | Status codes for invalid transition, candidate not in dossier, dossier-invalid edit | Codes | **Resolved** (owner, 2026-11-01): 409, 422, 422 |
 | P-44 | Audit action vocabulary | Values | **Resolved** (owner, 2026-11-01): Technical Design §13.3 |
 | P-45 | LLM proposal and summary triggers | Endpoints | Defer until the LLM is verified (architecture ADR-21) |
 | P-46 | Client-supplied `scenario_id` | Format, length, and character-set constraints | — (decision needed) |
@@ -1632,7 +1632,7 @@ These are identified, not resolved.
 | C-04 | FR-TTC-05 says the pure TTCE requirement "returns HTTP 422" | FR-TTC-05 vs. FR-TTC-01, FR-TTC-02 (pure) | Validation placed at the workspace and intake boundary (architecture ADR-19) |
 | C-05 | `GDP-PARTNER-01`, `GDP-PARTNER-02`, and `GDP-TRANSIT-01` are defined for transport alternatives in the spec. `CLAUDE.md` adds supply-option meanings, but no attribute names exist. | Spec §10.8 vs. `CLAUDE.md` §6 | **Resolved** (D1, D2, owner, 2026-11-01): attribute names in §6.3 |
 | C-06 | The spec uses the literal `unknown` for inputs and statuses and `null` for "does not occur", without a single representation | Spec §7.6, §8.1, §9.5 | **Resolved:** P-05 approved; recorded in spec §7.1 and `CLAUDE.md` §8.1 |
-| C-07 | Approving a non-compliant candidate returns "403 or 422" | EC-ORC-01 | One code must be chosen (architecture ADR-15) |
+| C-07 | Approving a non-compliant candidate returns "403 or 422" | EC-ORC-01 | **Resolved** (owner, 2026-11-01): 422 (the actor is authorized; the request is invalid) |
 | C-08 | Every output needs a formula or rule ID in its trace, but Stock-out Clock rules have no IDs | FR-TRC-01, FR-TRC-04 vs. spec §8 | **Resolved** (2026-10-31): owner approved `CLK-01` to `CLK-08` with rule version `clock-v1` (spec §8.3, `CLAUDE.md` §3.3). |
 | C-09 | `rule_set_version` (FR-GDP-05) vs. rule-pack `version` (FR-CMP-01) | Spec §10.8 | **Resolved (owner, 2026-10-31):** distinct strings, both recorded; the pack version identifies the rules, `rule_set_version` the thresholds. GDP-* trace entries carry `rule_pack_version` and list their thresholds as `config` inputs identified by `rule_set_version` |
 | C-10 | FR-API-20 and AC-11 require `source` on every record, but the `Source` values name only originating systems, not TRACE itself | Spec §7.1 vs. FR-API-20, NFR-07, AC-11 | **Decided (2026-10-31), except D-E2:** direct vs. propagated source with complete data dependencies; `trace_workflow` for workflow-only records (AC-11 amended); decision record and pure state-transition audit entries use `trace_workflow` (§1.6). D-E2 open (M2–M5 finding recorded; revisit in M8; non-blocking). Separate and open: SAP precedence, LLM-proposed facts. |

@@ -54,6 +54,11 @@ def insert_evidence(tx: sqlite3.Connection, scenario_id: str, record: EvidenceRe
                (record.evidence_id, scenario_id, record.supersedes, _json(record)))
 
 
+def evidence_scenario(db: sqlite3.Connection, evidence_id: str) -> str | None:
+    row = db.execute("SELECT scenario_id FROM evidence_records WHERE evidence_id = ?", (evidence_id,)).fetchone()
+    return None if row is None else row[0]  # type: ignore[no-any-return]
+
+
 def insert_verification(tx: sqlite3.Connection, verification_id: str, evidence_id: str, verified_by: str,
                         verified_at: str) -> None:
     tx.execute("INSERT INTO evidence_verifications VALUES (?, ?, ?, ?)", (verification_id, evidence_id, verified_by, verified_at))

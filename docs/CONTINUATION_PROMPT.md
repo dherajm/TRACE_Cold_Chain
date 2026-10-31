@@ -27,7 +27,7 @@ You are continuing work on **TRACE**, an SAP Hackfest supply-chain disruption si
 - Python 3.11 with Pydantic v2. From the repository root:
   - `python3.11 -m venv .venv`
   - `.venv/bin/pip install -r backend/requirements.txt -r backend/requirements-dev.txt`
-- Tests, from `backend/`: `../.venv/bin/pytest -W error -q -p no:cacheprovider`. Expected at handoff: **2,860 passed**.
+- Tests, from `backend/`: `../.venv/bin/pytest -W error -q -p no:cacheprovider`. Expected at handoff: **2,891 passed**.
 - Focused suites: `tests/unit/dossier`, `tests/unit/traces`, `tests/unit/compliance`, `tests/unit/interpreter`, `tests/analyzers`, `tests/regression`, `tests/architecture`, `tests/contract`.
 - `graphify-out/` is not committed (it is a local cache). Rebuild it with `graphify update .` if graphify is installed; the CLAUDE.md graphify rules apply once it exists.
 
@@ -95,6 +95,8 @@ Everything below is committed on this branch.
 
 **Open:** intake does not turn dataset records into adapter facts (a route-plan scenario states its shipment quantity and packaging); P-43 and C-07 status codes (M10).
 
-## Your next task: M10 API
+**Phase 4 / M10 (complete 2026-11-01, branch `claude/trace-m10-api`):** `app/api/` (every Must endpoint of TD §7.2, thin handlers over the orchestrator, one error body and status table), `app/main.py` (lifespan start-up via `app/orchestrator/factory.py`, CORS), step 26 adapter facts for the affected shipment. Tests: `tests/api/test_api.py`, `tests/unit/test_main.py`. Approved: ADR-15, ADR-16 / P-42, ADR-17, ADR-20, ADR-33, P-15, P-37, P-43, C-07.
 
-Present the M10 plan (TD §16, §7.2 endpoint table) with recommended answers (P-43, C-07, ADR-15/16), and build only after the owner approves.
+## Your next task: Phase 5, the interface (CLAUDE.md step 11)
+
+Present the frontend plan (TD §10; spec §10.16 FR-UI) with recommended answers to its open decisions, and build only after the owner approves. Phase 4 step 25 (connect the frontend to the API) is done with it.

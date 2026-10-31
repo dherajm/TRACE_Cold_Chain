@@ -317,12 +317,12 @@ def test_login_failures_are_generic_and_audited() -> None:
 def test_sessions_expire_after_8_hours_and_logout_ends_them() -> None:
     o, clock = make()
     token = login(o, "planner-1")
-    assert o.get_audit(token, "none") == []
+    assert o.list_analyzers(token)
     o.logout(token)
-    refused(lambda: o.get_audit(token, "none"), "UNAUTHENTICATED")
+    refused(lambda: o.list_analyzers(token), "UNAUTHENTICATED")
     token = login(o, "planner-1")
     clock.now += timedelta(hours=8)
-    refused(lambda: o.get_audit(token, "none"), "UNAUTHENTICATED")
+    refused(lambda: o.list_analyzers(token), "UNAUTHENTICATED")
 
 
 def test_no_configured_users_means_no_one_can_sign_in() -> None:
@@ -394,7 +394,7 @@ def test_coverage_unavailable_can_be_withdrawn() -> None:
     raw["declared_type"] = "other"
     del raw["declared_subtype"]
     assert o.submit_scenario(planner, raw).state == S.COVERAGE_UNAVAILABLE
-    refused(lambda: o.get_dossier(planner, "scn-insulin"), "NOT_FOUND")
+    refused(lambda: o.get_dossier(planner, "scn-insulin"), "DOSSIER_NOT_AVAILABLE")
     assert o.withdraw(planner, "scn-insulin", "out of scope").state == S.WITHDRAWN
     refused(lambda: o.edit_variant(planner, "scn-insulin", "x", []), "INVALID_TRANSITION")
 

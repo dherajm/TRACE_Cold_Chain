@@ -740,20 +740,20 @@ Update this section only after the relevant tests pass.
 
 **MVP (Must)**
 
-- [ ] Repo skeleton, test harness, core contracts
-- [ ] Stock-out Clock
-- [ ] Transit-Time and Cost Engine
-- [ ] Recovery Planner
-- [ ] Compliance Engine and `gdp_cold_chain_demo` v2
-- [ ] Scenario Interpreter
-- [ ] Evidence Manager
-- [ ] Analyzer Router
-- [ ] Calculation traces
-- [ ] Dossier Builder and Validator
-- [ ] Simulation Workspace (variants, runs, recalculation, comparison, reset)
-- [ ] Decision Orchestrator (state machine, decision variant, approval, audit)
-- [ ] Demo authentication
-- [ ] API endpoints
+- [x] Repo skeleton, test harness, core contracts
+- [x] Stock-out Clock
+- [x] Transit-Time and Cost Engine
+- [x] Recovery Planner
+- [x] Compliance Engine and `gdp_cold_chain_demo` v2
+- [x] Scenario Interpreter
+- [x] Evidence Manager
+- [x] Analyzer Router
+- [x] Calculation traces
+- [x] Dossier Builder and Validator
+- [x] Simulation Workspace (variants, runs, recalculation, comparison, reset)
+- [x] Decision Orchestrator (state machine, decision variant, approval, audit)
+- [x] Demo authentication
+- [x] API endpoints
 - [ ] Frontend
 
 **Should**
@@ -772,9 +772,9 @@ Update this section only after the relevant tests pass.
 - [ ] SAP HANA Cloud access verified
 - [ ] SAP HANA Cloud adapter
 
-**Implemented and tested so far:** nothing. No application code exists yet.
-**Analyzers implemented:** none. `transport_disruption` is the MVP target. `tariff_change`, `supplier_outage`, and `demand_shock` are unsupported.
-**Transport estimates:** none produced yet. When built, all five modes will use simulated data by default, or user-provided quotes and data where supplied. No live ETAs, prices, or weather feeds.
+**Implemented and tested so far (2026-11-01):** build-order steps 1 to 10, the backend MVP: every component, the Decision Orchestrator with approval and audit, demo authentication, and the FastAPI endpoints (2,891 tests, `-W error`). Not built: the frontend (step 11), the Should items (step 12), optional LLM assistance (step 13), the HANA adapter (step 14).
+**Analyzers implemented:** `transport_disruption`. `tariff_change`, `supplier_outage`, and `demand_shock` are unsupported.
+**Transport estimates:** produced by the TTCE from the simulated dataset `sim-network-v1`, or user-provided quotes and overrides where supplied. No live ETAs, prices, or weather feeds.
 **Live SAP integrations:** none. Default data and all execution are simulated; user-entered data is labelled user-provided.
 **SAP AI access:** SAP AI Launchpad playground chat tested manually. Application-level API integration, credentials, and connectivity from TRACE are unverified. `TRACE_LLM_ENABLED` stays `false`.
 
