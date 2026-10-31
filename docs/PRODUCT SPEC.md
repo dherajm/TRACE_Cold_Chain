@@ -301,7 +301,16 @@ Every fact, input value, estimate, and material dossier claim carries a **`basis
 | `derived` | Computed deterministically by TRACE. It carries `supporting_inputs`: the input values with their bases, plus formula or rule IDs. |
 | `unknown` | Not available. Shown as "Unknown", never estimated. |
 
-**`source`** is the originating system, as defined in `CLAUDE.md` §8: `simulated`, `user_input`, `sap_hana_cloud`, or `sap_genai_hub`. In the MVP, only `simulated` and `user_input` occur, plus `sap_genai_hub` for explanation text, and only once that integration is verified and enabled.
+**`source`** is the originating system, as defined in `CLAUDE.md` §8: `simulated`, `user_input`, `sap_hana_cloud`, `sap_genai_hub`, or `trace_workflow`. In the MVP, only `simulated`, `user_input`, and `trace_workflow` (workflow-only records) occur, plus `sap_genai_hub` for explanation text, and only once that integration is verified and enabled.
+
+**Source assignment (C-10, resolved by the owner, 2026-10-31).**
+
+- **Direct source.** A record or value that enters TRACE (user-entered facts, clarification answers, workspace edits, quotes, supply options, and evidence; adapter and fixture data) carries the source of the system it came from, set once at entry. A simulated origin is never relabelled by the path it entered through: fixture data stays `simulated` even when submitted through the normal user intake path.
+- **Propagated source.** Every derived value and every record that TRACE computes or assembles carries a source computed from its supporting inputs: `simulated` if any is `simulated`, `user_input` if all are `user_input`. This includes the mixed-origin `Scenario`, `Workspace`, and `Variant` records, whose supporting inputs are the data values they hold. The source never reflects the computing component or the user who started the scenario.
+- **Supporting inputs are the complete data dependencies.** `supporting_inputs` lists every data value the applied rules read and that could affect the output, including inputs whose value is `unknown` and inputs that decided a branch. Configuration (rule-pack thresholds, templates, model conventions, the analyzer registry) may be listed for completeness, but it carries no data origin and is excluded from source propagation.
+- **Workflow records.** `trace_workflow` marks records that contain only TRACE workflow content and have no data lineage: clarification questions generated purely from templates (missing-input and analyzer-choice questions), the decision record, and pure state-transition audit entries. It is never used on a value, fact, estimate, material claim, trace entry, or any record with data lineage. It is not simulated data and never triggers the SIMULATED DATA badge (FR-UI-14 unchanged). The decision record points to the run, dossier, and recommendation claim, which carry the recommendation's propagated source.
+- **Unknown values.** An unknown caused by an evaluated input (a supplied input whose value is `unknown`, or an unknown upstream result) lists that input in `supporting_inputs`. An unknown caused by absent information names the missing data in its reason; data never supplied cannot be referenced. Whether an unknown result can have no contributing data inputs at all is open until the M2–M5 code paths are inspected.
+- The `source` of facts first proposed by the optional LLM stays deferred with that functionality. Precedence among SAP sources is a separate, open decision.
 
 **Basis summary for derived values.** Every `derived` output also shows which bases appear among its supporting inputs, e.g., "Derived from: simulated (9), user-provided (2)". If any supporting input is `simulated`, the output is also labelled SIMULATED ESTIMATE in the UI.
 
@@ -429,6 +438,12 @@ Each dossier also records `dossier_version` (a SHA-256 hash of its canonical JSO
 A **material claim** is any number, date, time, quantity, cost, duration, compliance result, or statement about an external event shown in sections 1 or 3–7. Each one carries a basis and references to facts, evidence, quotes, or trace entries.
 
 A section with nothing to show says "Not available" and gives the reason. It is never filled with an estimate.
+
+**Claim provenance and references (P-51, resolved by the owner, 2026-10-31).**
+
+- Each material claim makes exactly one atomic material assertion. A statement with more than one is split into separate claims.
+- When a claim carries a value that fully represents it, the claim's `basis`, `source`, and `supporting_inputs` equal the value's. A claim without a value keeps its own provenance and, when derived, still references its trace entries.
+- References are complete. A claim's trace references include its value's trace entry and every upstream trace entry reached through run-output inputs, transitively, plus every fact, evidence, and quote ID among the inputs of the claim and of those entries. Each reference list is in ascending Unicode code-point order, without duplicates. An unresolved dependency or a cycle fails validation.
 
 ### 7.8 Decision states
 
@@ -1414,7 +1429,7 @@ The MVP is accepted when every criterion in §15.1 to §15.5 passes with automat
 | AC-08 | **Given** a pending decision, **when** execute is called, **then** it is refused as an invalid transition. | FR-ORC-02, EC-ORC-05 |
 | AC-09 | **Given** a non-approver user, **when** they call approve or reject, **then** the request is refused and state is unchanged. | NFR-06, EC-ORC-04 |
 | AC-10 | **Given** a mocked LLM that returns approval-like text, **when** an explanation is generated, **then** no decision field changes and the explanation is logged with `authoritative = false`. | FR-LLM-03, EC-LLM-03 |
-| AC-11 | **Given** any API response containing domain data, **then** every record includes `source`, every fact, estimate, and material claim includes `basis`, derived values include `supporting_inputs`, and in the MVP every `source` is `simulated` or `user_input`. | FR-API-20, NFR-07 |
+| AC-11 | **Given** any API response containing domain data, **then** every record includes `source`, every fact, estimate, and material claim includes `basis`, derived values include `supporting_inputs`, and in the MVP every `source` is `simulated` or `user_input`, except `trace_workflow` on workflow-only records with no data lineage (§7.1; amended by the owner, 2026-10-31). | FR-API-20, NFR-07 |
 | AC-12 | **Given** the frontend showing the insulin fixture, **then** the SIMULATED DATA badge and disclaimers are visible, every dossier claim shows a basis label, OPT-B's Approve control is disabled with its failing rule shown, and breach (Day 9), stock-out (Day 11), and arrival (Day 12) are marked. | FR-UI-07 to 16 |
 | AC-13 | **Given** the repository, **then** `.env` is git-ignored, `.env.example` contains names only, and a secret scan of tracked files finds no credentials. | NFR-05 |
 | AC-14 | **Given** every edge case in §14 that is not marked Should, **then** each has a passing test that references its ID. | §14 |
@@ -1530,6 +1545,7 @@ The MVP is accepted when every criterion in §15.1 to §15.5 passes with automat
 | Documentation consistency pass: references to `CLAUDE.md` sections updated to its current numbering; §17.3 now records the completed synchronization. | Keep the two documents aligned. | None. No requirement or expected value changed. |
 | Representation of unknown and absent values: the owner approved the `TracedValue` structure (AGENT_CONTRACTS.md §1.3, P-05), recorded in §7.1 and `CLAUDE.md` §8.1. Closes AGENT_CONTRACTS.md C-06. | One representation that separates "unknown" from "does not occur". | None. No calculation or expected value changed. |
 | Rule IDs for traces: Stock-out Clock `CLK-01` to `CLK-08` (§8.3, `clock-v1`) and Recovery Planner `REC-RANK-01` to `REC-RANK-06` and `REC-SELECT-01` (§10.7, `recovery-planner-v1`, added to ARCH-09 and the run versions). Candidate IDs compare by Unicode code point. Owner decisions, 2026-10-31; resolve AGENT_CONTRACTS.md C-08 and C-11 and confirm P-27. | FR-TRC-01 and FR-TRC-02 need a rule ID for every output and for the selection rule. | None. No formula, ranking rule, golden value, or acceptance criterion changed. |
+| Source assignment (§7.1): direct vs. propagated source, complete data dependencies, configuration excluded, `trace_workflow` for workflow-only records, two kinds of unknown. Claim provenance and complete transitive references (§7.7). AC-11 amended for `trace_workflow`. Owner decisions, 2026-10-31; resolve AGENT_CONTRACTS.md C-10 and P-51. | Every record needs a truthful `source`, and every claim a consistent, complete provenance. | AC-11 amended. FR-UI-14 unchanged. No formula, ranking rule, or golden value changed. |
 
 **Unchanged:** inventory conventions and golden values (§8, §11.1, EC-CLK-01 to EC-CLK-16), insulin options and ranking, approval, audit, and provenance safety rules, demo authentication, and SAP integration boundaries.
 

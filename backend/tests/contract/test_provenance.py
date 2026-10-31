@@ -1,9 +1,8 @@
 """Provenance contracts (AGENT_CONTRACTS.md §1.3; P-05 approved).
 
-The `source` for TRACE-computed values (basis "derived", and computed "unknown"
-values) is unresolved (C-10). Tests of those values run once per `Source` value:
-they check structural rules that hold for any source, and never assert or pick
-a source assignment.
+Structural rules for derived and unknown values run once per `Source` a value
+may carry. `trace_workflow` is excluded: it is only for workflow-only records
+with no data lineage (C-10 resolved 2026-10-31), and values reject it.
 """
 
 import json
@@ -21,7 +20,7 @@ from app.models.provenance import (
     permitted_null_meanings,
 )
 
-ALL_SOURCES = list(Source)
+ALL_SOURCES = [s for s in Source if s != Source.TRACE_WORKFLOW]  # sources a value may carry
 
 
 def ref(**overrides: Any) -> dict[str, Any]:
@@ -82,7 +81,15 @@ IV = InputValue[StrictInt]
 
 @pytest.mark.parametrize("kind", ["fact", "profile_parameter", "quote", "evidence", "run_output", "config"])
 def test_input_ref_accepts_documented_kinds(kind: str) -> None:
-    assert InputRef.model_validate(ref(kind=kind)).kind == kind
+    path = "alternatives.ALT-1.arrival_day" if kind == "run_output" else None
+    assert InputRef.model_validate(ref(kind=kind, path=path)).kind == kind
+
+
+@pytest.mark.parametrize("path", [None, "", "  "])
+def test_run_output_ref_requires_the_producing_output_ref_as_path(path: str | None) -> None:
+    # D-F: id is the producing trace entry's trace_id; path must equal its output_ref.
+    with pytest.raises(ValidationError, match="run_output reference needs"):
+        InputRef.model_validate(ref(kind="run_output", path=path))
 
 
 def test_input_ref_rejects_other_kinds() -> None:
@@ -424,3 +431,18 @@ def test_input_value_round_trips_through_json() -> None:
     assert dumped["value"] == "unknown"
     assert dumped["source"] == "user_input"
     assert IV.model_validate(dumped) == iv
+
+
+# --- trace_workflow is never a value's source (C-10 resolved, D-B) ---------------
+
+
+def test_traced_value_rejects_trace_workflow() -> None:
+    with pytest.raises(ValidationError, match="trace_workflow is only for workflow-only records"):
+        TV.model_validate(traced(source="trace_workflow"))
+    with pytest.raises(ValidationError, match="trace_workflow"):
+        TV.model_validate(unknown(Source.TRACE_WORKFLOW))
+
+
+def test_input_value_rejects_trace_workflow() -> None:
+    with pytest.raises(ValidationError, match="trace_workflow"):
+        IV.model_validate(input_value(source="trace_workflow"))

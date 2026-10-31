@@ -692,7 +692,7 @@ flowchart LR
 ### 7.3 `basis`, `source`, and `supporting_inputs`
 
 - Every fact, input value, estimate, and material dossier claim carries a `basis`: `user_provided`, `verified_evidence`, `unverified_evidence`, `assumption`, `simulated`, `derived`, or `unknown` (Confirmed: spec §7.1, `CLAUDE.md` §8.1).
-- Every record carries a `source`: `simulated`, `user_input`, `sap_hana_cloud`, or `sap_genai_hub`. In the MVP only `simulated` and `user_input` occur, plus `sap_genai_hub` for LLM text once that integration is verified and enabled (Confirmed).
+- Every record carries a `source`: `simulated`, `user_input`, `sap_hana_cloud`, `sap_genai_hub`, or `trace_workflow` (Confirmed; C-10 resolved by the owner, 2026-10-31). Data entering TRACE keeps its **direct** source; every computed or assembled record, including `Scenario`, `Workspace`, and `Variant`, carries a **propagated** source from its supporting inputs (`simulated` if any is simulated, else `user_input`), via the pure helper `models/provenance.py::propagate_source`. `trace_workflow` is reserved for workflow-only records with no data lineage. Configuration is not a data origin (spec §7.1).
 - `derived` values carry `supporting_inputs`, meaning the input values with their bases plus formula or rule IDs, and a basis summary. Any derived output with a simulated supporting input is labelled SIMULATED ESTIMATE in the UI (Confirmed: spec §7.1, FR-TRC-03).
 - **Architecture:** `basis`, `source`, and `supporting_inputs` are part of the shared domain models, so every component returns them by construction. The API never strips them (FR-API-20).
 

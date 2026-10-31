@@ -32,12 +32,18 @@ class Basis(StrEnum):
 
 
 class Source(StrEnum):
-    """Originating system. Assignment for TRACE-computed records is open (C-10)."""
+    """Originating system (spec §7.1; C-10 resolved 2026-10-31).
+
+    Data keeps its direct source; computed records carry a propagated source
+    (`provenance.propagate_source`). `TRACE_WORKFLOW` is only for workflow-only
+    records with no data lineage, never for values, claims, or trace entries.
+    """
 
     SIMULATED = "simulated"
     USER_INPUT = "user_input"
     SAP_HANA_CLOUD = "sap_hana_cloud"
     SAP_GENAI_HUB = "sap_genai_hub"
+    TRACE_WORKFLOW = "trace_workflow"
 
 
 class AssumptionKind(StrEnum):

@@ -11,7 +11,7 @@ EXPECTED: dict[type[StrEnum], set[str]] = {
         "user_provided", "verified_evidence", "unverified_evidence",
         "assumption", "simulated", "derived", "unknown",
     },
-    common.Source: {"simulated", "user_input", "sap_hana_cloud", "sap_genai_hub"},
+    common.Source: {"simulated", "user_input", "sap_hana_cloud", "sap_genai_hub", "trace_workflow"},
     common.AssumptionKind: {"user", "model_convention"},
     common.DecisionState: {
         "RECEIVED", "NEEDS_CLARIFICATION", "COVERAGE_UNAVAILABLE", "DETECTED", "ASSESSED",

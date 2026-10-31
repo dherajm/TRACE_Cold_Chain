@@ -429,7 +429,14 @@ Every fact, input value, estimate, and material dossier claim carries a `basis`:
 | `derived` | Computed by TRACE; carries `supporting_inputs` with their bases and the rule IDs used. |
 | `unknown` | Not available. Shown as "Unknown", never estimated. |
 
-- **`source`** is the originating system: `simulated`, `user_input`, `sap_hana_cloud`, or `sap_genai_hub`. In the MVP, only `simulated` and `user_input` occur. `sap_genai_hub` appears only for LLM text, and only once that integration is verified and enabled.
+- **`source`** is the originating system: `simulated`, `user_input`, `sap_hana_cloud`, `sap_genai_hub`, or `trace_workflow`. In the MVP, only `simulated`, `user_input`, and `trace_workflow` occur. `sap_genai_hub` appears only for LLM text, and only once that integration is verified and enabled.
+- **Source assignment** (spec §7.1; C-10 resolved 2026-10-31):
+  - *Direct source:* data entering TRACE keeps the source of the system it came from; a simulated fixture stays `simulated` whatever the intake path.
+  - *Propagated source:* every derived value and every computed or assembled record, including `Scenario`, `Workspace`, and `Variant`, is `simulated` if any supporting input is `simulated`, `user_input` if all are `user_input`.
+  - `supporting_inputs` lists every data value the applied rules read; configuration is excluded from propagation.
+  - `trace_workflow` only on workflow-only records with no data lineage (template-only clarification questions, the decision record, pure state-transition audit entries); never on values, facts, estimates, claims, or trace entries. It never triggers the SIMULATED DATA badge.
+  - Unknown from an evaluated input lists that input; unknown from absent information names what is missing.
+  - SAP source precedence and LLM-proposed facts stay open.
 - **Basis summary:** derived outputs show which bases appear among their supporting inputs. Any output with a simulated supporting input is labelled SIMULATED ESTIMATE.
 - **Unknown versus absent values (decision P-05, approved):** outputs use the `TracedValue` structure in `docs/AGENT_CONTRACTS.md` §1.3. An unknown value has `basis = "unknown"`, a `null` value, and a required reason, and is never estimated. A `null` with any other basis is allowed only where spec §8.1 or §9.5 permits it, and states its `null_meaning` (`does_not_occur`, `unbounded`, `empty_horizon`, `not_needed`, or `not_applicable`). This does not change any convention in §3.
 - **Badge:** the UI shows a persistent **SIMULATED DATA** badge whenever displayed data is simulated.
@@ -449,6 +456,7 @@ Every fact, input value, estimate, and material dossier claim carries a `basis`:
 - Every run stores a trace. For every output value, it records the formula or rule ID and version, the input references (fact, profile-parameter, quote, and evidence IDs) with their bases, and the intermediate values.
 - The recommendation trace links: run → candidate evaluations → ranking-key values → compliance results → selection rule.
 - A run fails validation if any output lacks a trace entry.
+- Each dossier material claim makes one atomic assertion; with a value, its `basis`, `source`, and `supporting_inputs` equal the value's. Its references are the complete transitive closure of upstream trace entries and of fact, evidence, and quote IDs, sorted by code point; unresolved dependencies and cycles fail validation (spec §7.7; P-51 resolved 2026-10-31).
 - The UI shows a "Why?" panel for any displayed number.
 
 ---

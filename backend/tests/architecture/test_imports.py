@@ -221,7 +221,7 @@ def test_checker_detects_violations(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("package", "expected"),
-    [("app.dossier", {"app.dossier.canonical", "app.dossier.validator"}), ("app.traces", {"app.traces.builder"})],
+    [("app.dossier", {"app.dossier.canonical", "app.dossier.validator"}), ("app.traces", {"app.traces.builder", "app.traces.closure"})],
 )
 def test_dossier_and_traces_are_pure_and_import_only_models(package: str, expected: set[str]) -> None:
     # Pure (contracts §10.2); each depends only on models (architecture §16.2), not on the other.

@@ -18,6 +18,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, Strict, model_validator
 
 from app.models.common import ContractModel, Id
+from app.models.dossier import ClaimReferences, MaterialClaim
 
 SECTION_NUMBERS = tuple(range(1, 11))  # spec §7.7: ten ordered sections
 RECOMMENDATION_SECTION = 6  # spec §7.7: recommendation and rationale
@@ -125,3 +126,31 @@ def validate_dossier_structure(
         recommended_candidate_id, ranked_candidate_ids, compliant_ids
     )
     return DossierValidation(valid=not errors, errors=errors)
+
+
+def _check_claim_references(
+    claim: MaterialClaim, required: ClaimReferences | None, resolution_errors: Sequence[str]
+) -> list[DossierValidationError]:
+    """D-F: a claim's references equal the complete transitive closure of its value and inputs.
+
+    `required` and `resolution_errors` come from `app.traces.closure.resolve_reference_closure`,
+    called by the orchestrator (this package does not import `traces`). A required trace that
+    is not referenced is `missing_trace`; anything else is `invalid_reference`.
+    """
+
+    def error(code: Literal["missing_trace", "invalid_reference"], message: str) -> DossierValidationError:
+        return DossierValidationError(code=code, section=claim.section, claim_id=claim.claim_id, message=message)
+
+    if resolution_errors or required is None:
+        return [error("invalid_reference", message) for message in resolution_errors] or [
+            error("invalid_reference", "reference closure could not be resolved")
+        ]
+    errors = []
+    have, need = set(claim.references.trace_ids), set(required.trace_ids)
+    errors += [error("missing_trace", f"trace entry {t!r} is in the closure but not referenced") for t in sorted(need - have)]
+    errors += [error("invalid_reference", f"trace entry {t!r} is referenced but not in the closure") for t in sorted(have - need)]
+    for field in ("fact_ids", "evidence_ids", "quote_ids"):
+        have, need = set(getattr(claim.references, field)), set(getattr(required, field))
+        errors += [error("invalid_reference", f"{field}: {i!r} is in the closure but not referenced") for i in sorted(need - have)]
+        errors += [error("invalid_reference", f"{field}: {i!r} is referenced but not in the closure") for i in sorted(have - need)]
+    return errors

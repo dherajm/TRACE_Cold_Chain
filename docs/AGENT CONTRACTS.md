@@ -51,7 +51,7 @@ These shared types are used by every contract. They belong in `backend/app/model
 | Type | Values | Source |
 |------|--------|--------|
 | `Basis` | `user_provided`, `verified_evidence`, `unverified_evidence`, `assumption`, `simulated`, `derived`, `unknown` | Spec §7.1 |
-| `Source` | `simulated`, `user_input`, `sap_hana_cloud`, `sap_genai_hub` | Spec §7.1; `CLAUDE.md` §8.1 |
+| `Source` | `simulated`, `user_input`, `sap_hana_cloud`, `sap_genai_hub`, `trace_workflow` (workflow-only records with no data lineage; owner decision 2026-10-31) | Spec §7.1; `CLAUDE.md` §8.1 |
 | `AssumptionKind` † | `user`, `model_convention` | Spec §7.1 ("marked `model_convention`") |
 | `DecisionState` | `RECEIVED`, `NEEDS_CLARIFICATION`, `COVERAGE_UNAVAILABLE`, `DETECTED`, `ASSESSED`, `OPTIONS_GENERATED`, `COMPLIANCE_CHECKED`, `PENDING_APPROVAL`, `APPROVED`, `REJECTED`, `EXECUTED_SIMULATED`, `WITHDRAWN` | Spec §7.8 |
 | `ScenarioType` | `transport_disruption`, `tariff_change`, `supplier_outage`, `demand_shock`, `other` | Spec §4.4 |
@@ -118,7 +118,7 @@ Because every output carries a `basis` (ARCH-05, NFR-07), the contracts use the 
 | `null_meaning` † | `Literal["does_not_occur", "unbounded", "empty_horizon", "not_needed", "not_applicable"] \| None` | Yes | Required if and only if `value` is `null` and `basis` is not `unknown`. Must be a meaning permitted for that field below. |
 | `unit` | `str \| None` | Yes | Unit string for the value, e.g., `"inventory_units"`, `"hours"`, `"day"`. The unit vocabulary is **P-06**. |
 | `basis` | `Basis` | Yes | |
-| `source` | `Source` | Yes | |
+| `source` | `Source` | Yes | Direct or propagated (§1.6). Never `trace_workflow`: a value always has data lineage. |
 | `supporting_inputs` | `list[SupportingInput]` | Yes | Must be non-empty when `basis = "derived"` (spec §7.1). |
 | `basis_summary` | `dict[Basis, int]` | Yes when `basis = "derived"` | Counts of bases among the supporting inputs (spec §7.1). |
 | `trace_id` | `Id` | Yes for run outputs | Must resolve to a trace entry (FR-TRC-04). |
@@ -144,7 +144,7 @@ When the horizon is empty, `empty_horizon` is used for every field that permits 
 |-------|------|----------|------|
 | `value` | `T \| Literal["unknown"]` | Yes | The literal `"unknown"` is allowed only where the spec permits an unknown input, e.g., a closure's `duration_days`, a cost `rate`, or a `change_fee` (spec §7.6). Required inputs can never be `"unknown"` when they reach an engine. |
 | `basis` | `Basis` | Yes | |
-| `source` | `Source` | Yes | |
+| `source` | `Source` | Yes | Direct or propagated (§1.6). Never `trace_workflow`. |
 | `ref` | `InputRef` | Yes | Where the value came from, so it can appear in `supporting_inputs`. |
 | `supporting_inputs` | `list[SupportingInput]` | Yes; may be empty | Required non-empty when `basis = "derived"`. Spec §7.1 says every input value carries a basis, and a derived value "carries `supporting_inputs`: the input values with their bases, plus formula or rule IDs". `ref` identifies only where this value came from. It does **not** satisfy this requirement. |
 | `assumption_kind` | `AssumptionKind \| None` | Yes | Required when `basis = "assumption"`. |
@@ -159,7 +159,9 @@ When the horizon is empty, `empty_horizon` is used for every field that permits 
 | `id` | `Id` | Yes | |
 | `path` | `str \| None` | Yes | Location inside a profile or record (e.g., a leg field). Path syntax is **P-07**. |
 
-**`SupportingInput`**:
+**`run_output` references** (owner decision D-F, 2026-10-31): `id` is the `trace_id` of the trace entry that produced the referenced output, and `path` is required and must equal that entry's `output_ref`. A `run_output` reference resolves to exactly one trace entry of the same run; otherwise it is unresolved and fails validation.
+
+**`SupportingInput`** (a reference plus a snapshot of the value and basis read at calculation time; it has no `source` field, because the referenced record's `source` is fixed at creation and resolved through `ref`):
 
 | Field | Type | Required |
 |-------|------|----------|
@@ -207,8 +209,8 @@ FR-API-20 requires every response containing domain data to include `source` per
    | `Fact` | Required | `supporting_inputs`, non-empty when `basis = "derived"` | `derived_from`: parent fact IDs, required when `extraction_method = "derived"` |
    | `InputValue` | Required | `supporting_inputs`, non-empty when `basis = "derived"` | `ref`: origin of this value |
    | `TracedValue` | Required | `supporting_inputs`, non-empty when `basis = "derived"`, plus `basis_summary` (spec §7.1) | `trace_id` |
-   | `MaterialClaim` | Required | Claim-level `supporting_inputs`, non-empty when `basis = "derived"`. If `value` is present, `value.supporting_inputs` too; the relationship is **P-51**. | `references` (ID lists; `trace_ids` non-empty when derived, FR-DOS-02) |
-3. **Allowed `source` values in responses.** In the default configuration (`TRACE_LLM_ENABLED=false`, simulated data adapter), response validation rejects any `source` other than `simulated` or `user_input` (AC-11). `sap_genai_hub` is permitted only on LLM-generated text, and only when that integration is verified and enabled (spec §7.1). `sap_hana_cloud` never occurs in the MVP.
+   | `MaterialClaim` | Required | Claim-level `supporting_inputs`, non-empty when `basis = "derived"`. If `value` is present, `value.supporting_inputs` too, and the two are equal (P-51, resolved §10.4). | `references` (ID lists; `trace_ids` non-empty when derived, FR-DOS-02) |
+3. **Allowed `source` values in responses.** In the default configuration (`TRACE_LLM_ENABLED=false`, simulated data adapter), response validation rejects any `source` other than `simulated` or `user_input`, except `trace_workflow` on workflow-only records (AC-11, amended). `sap_genai_hub` is permitted only on LLM-generated text, and only when that integration is verified and enabled (spec §7.1). `sap_hana_cloud` never occurs in the MVP.
 4. **`basis` and `source` are different.** `basis` says how a value is known or obtained (spec §7.1). `source` says which system it originated in (spec §7.1; `CLAUDE.md` §8.1). A value with `basis = "derived"` therefore does not, by itself, determine its `source`. The SIMULATED ESTIMATE label (spec §7.1) is derived from the bases of a value's supporting inputs; it is not a `source` assignment rule. The `Source` enum is unchanged.
 
 5. **Established `source` assignments.**
@@ -221,18 +223,19 @@ FR-API-20 requires every response containing domain data to include `source` per
    | The simulated execution record | `simulated` | FR-ORC-07, AC-07 (stated explicitly) |
    | LLM-generated text (Optional) | `sap_genai_hub`, only when that integration is verified and enabled | Spec §7.1, `CLAUDE.md` §8.1 |
    | Any MVP record | Never `sap_hana_cloud`; never an SAP source on simulated records | Spec §7.1, NFR-07 |
+   | Values whose data origin is a simulated fixture, **including when submitted through the normal intake path**. This overrides the first row: the intake method never overrides the data's origin. | `simulated` | Owner decision, 2026-10-31 (spec §7.1) |
+   | Every derived value and every record TRACE computes or assembles, including `Scenario`, `Workspace`, and `Variant`: `simulated` if any supporting input is `simulated`; `user_input` if all are `user_input`. Supporting inputs are the complete data dependencies; configuration is excluded. | Propagated | Owner decision D-A, 2026-10-31 (spec §7.1); helper `propagate_source` |
+   | Workflow-only records with no data lineage: template-only `ClarificationQuestion`s (missing-input, analyzer-choice), the decision record (§11.3), pure state-transition audit entries (§11.7) | `trace_workflow` | Owner decisions D-B to D-D, 2026-10-31 |
+   | `ClarificationQuestion`s that show data (conflict values, a keyword suggestion), `RoutingDecision`, `CoverageReport` | Propagated over the data they show or consulted | Owner decisions D-A, O3a, 2026-10-31 |
+   | Audit entries: user actions → `user_input`; entries summarizing a data record → that record's source; LLM outputs → `sap_genai_hub` | As listed | Owner decisions, 2026-10-31; FR-AUD-06 |
 
-6. **Unresolved `source` assignments (C-10).** The source documents do not say which `source` value applies to:
-   - **TRACE-computed records and values:** derived `Fact`s (e.g., a derived arrival day), derived `InputValue`s and `TracedValue`s, `TransportEstimate`, `CostLine`, `InventoryImpact`, `UnknownInventoryImpact`, `CandidateEvaluation`, `ComplianceResult`, `RoutingDecision`, `CoverageReport`, `ClarificationQuestion`, `Run`, `ComparisonView`, `ReplayReport` (Should), `TraceEntry`, `Dossier`, `MaterialClaim`, the decision record, and audit entries for system actions;
-   - **records that combine origins:** `Scenario` (user text plus adapter facts), `Workspace`, and `Variant`;
-   - **two intake paths:** facts confirmed by a user after an LLM proposal (Optional path), and fixture scenario inputs submitted through normal intake, whose values have basis `simulated` (spec §11).
+6. **Resolved (C-10, 2026-10-31).** Item 5 now assigns a `source` to every record category. Unknown values follow two rules: an unknown caused by an evaluated input lists that input in `supporting_inputs`; an unknown caused by absent information names the missing data in `unknown_reason` (data never supplied cannot be referenced).
 
-   AC-11 restricts the possible values to `simulated` or `user_input` in the MVP, but does not choose between them. Neither value is assigned here by assumption.
-
-7. **What must be decided, and what is not blocked.**
-   - **Decision required before the affected response contracts are final:** an explicit `source` assignment rule for each category in item 6, recorded first in the authoritative documents (spec §7.1 and `CLAUDE.md` §8.1), then here. Until then, the **presence** of `source` on these models is final, but its **value** is not. The response contracts for those models, the AC-11 tests that check their `source` values, and the FR-UI-14 SIMULATED DATA badge (which keys on `source = simulated`) cannot be finalized.
-   - **Not blocked:** the numerical calculation functions of the TTCE, Stock-out Clock, Recovery Planner, and Compliance Engine never read `source`. Their golden-value, ranking, and compliance-rule tests can proceed independently of source assignment.
-   - **Still blocked by C-10:** `source` is a required field on the output records listed in item 6. Until C-10 is decided, their final Pydantic output validation, serialization, and API-level tests (including the AC-11 `source` checks) cannot be finalized. No placeholder `source` value may be introduced to make these records validate. No component may hard-code a `source` value for TRACE-computed outputs, and tests must not assert on it. Recommended, not approved: once C-10 is decided, supply the value from one replaceable assignment rule.
+7. **Still open.**
+   - **D-E2:** whether an unknown result can have no contributing data inputs at all. It is decided after an inspection of the M2–M5 code paths; until then `propagate_source` raises on an empty set.
+   - Facts first proposed by the optional LLM: deferred with that functionality.
+   - Precedence among SAP sources: a separate decision; `propagate_source` raises on SAP inputs.
+   - Contract-facing outputs are no longer blocked by C-10; they still have to be built.
 
 ### 1.7 Fact
 
@@ -1172,18 +1175,26 @@ Section 8 must list:
 | `section` | `int` (1, 3, 4, 5, 6, or 7) | Yes | Material claims are in sections 1 and 3–7 (spec §7.7) |
 | `kind` | `str` | Yes | Number, date, time, quantity, cost, duration, compliance result, or external-event statement. The vocabulary is **P-40**. |
 | `text` | `str` | Yes | Template-rendered |
-| `value` | `TracedValue \| None` | Yes | |
+| `value` | `TracedValue \| None` | Yes | When present, it fully represents the claim (rules below). |
 | `basis` | `Basis` | Yes | Mandatory (FR-DOS-02) |
-| `supporting_inputs` | `list[SupportingInput]` | Yes; may be empty | Required non-empty when `basis = "derived"` (FR-API-20: `supporting_inputs` for derived values on every claim; NFR-07; AC-11). It must be on the claim itself, because `value` may be `null`. `references` are ID lists and do **not** satisfy this requirement. FR-DOS-02 also requires a derived claim's `references.trace_ids` to be non-empty. How claim-level `basis` and `supporting_inputs` relate to `value.basis` and `value.supporting_inputs` when `value` is present is **P-51**. |
-| `source` | `Source` | Yes | Record-level `source` (FR-API-20, §1.6; value for TRACE-computed claims is **C-10**) |
-| `references` | `{fact_ids, evidence_ids, quote_ids, trace_ids: list[Id]}` | Yes | Must resolve. Derived claims must reference trace entries (FR-DOS-02). |
+| `supporting_inputs` | `list[SupportingInput]` | Yes; may be empty | Required non-empty when `basis = "derived"` (FR-API-20: `supporting_inputs` for derived values on every claim; NFR-07; AC-11). It must be on the claim itself, because `value` may be `null`. `references` are ID lists and do **not** satisfy this requirement. FR-DOS-02 also requires a derived claim's `references.trace_ids` to be non-empty. When `value` is present, it equals `value.supporting_inputs` (P-51 resolved). |
+| `source` | `Source` | Yes | Propagated (§1.6); equals `value.source` when `value` is present; never `trace_workflow` |
+| `references` | `{fact_ids, evidence_ids, quote_ids, trace_ids: list[Id]}` | Yes | Must resolve. Derived claims must reference trace entries (FR-DOS-02). The complete transitive closure (rules below). Each list ascending by Unicode code point, without duplicates. At least one reference in total. |
+
+**Claim provenance rules (P-51 and D-F, resolved by the owner, 2026-10-31):**
+
+1. **One atomic material assertion per claim.** A statement with more than one is split into separate claims. Atomicity cannot be checked from text; the Dossier Builder guarantees it.
+2. **Value present (it fully represents the claim):** `basis`, `source`, and `supporting_inputs` equal the value's (the same list, in the same order). If the value is unknown, the claim's basis is `unknown` and its text shows "Unknown" (FR-DOS-03).
+3. **Value absent:** the claim keeps its own provenance; a derived claim needs non-empty `supporting_inputs` and `trace_ids`.
+4. **Complete references:** `trace_ids` = the value's trace entry (if any) plus every trace entry reached from the claim's inputs and those entries' inputs through `run_output` references, transitively. `fact_ids`, `evidence_ids`, and `quote_ids` = every ID of those kinds among the inputs of the claim and of every entry in that closure. Each list is sorted by Unicode code point, without duplicates.
+5. **Rejected:** a `run_output` reference that does not resolve, a `path` that differs from the resolved entry's `output_ref`, a reference to a missing trace entry, and a cycle among trace entries.
 
 **`TraceEntry`** (FR-TRC-01)
 
 | Field | Type | Required |
 |-------|------|----------|
 | `trace_id` | `Id` | Yes |
-| `source` | `Source` | Yes; record-level source (NFR-07, AC-11); value for TRACE-computed trace entries remains **C-10** (§1.6) |
+| `source` | `Source` | Yes; propagated from `inputs` (§1.6); never `trace_workflow` |
 | `output_ref` | `str` | Yes (path format **P-07**) |
 | `rule_id` | `str` | Yes: `TT-xx`, `TC-xx`, `TQ-xx`, `GDP-xx`, `CLK-01` to `CLK-08` (spec §8.3), `REC-RANK-01` to `REC-RANK-06`, or `REC-SELECT-01` (spec §10.7) |
 | `rule_version` | `str` | Yes: `ttce-time-v1` / `ttce-cost-v1` for TTCE rules, `clock-v1` for CLK rules, `recovery-planner-v1` for REC rules, the rule-pack version for GDP rules |
@@ -1211,6 +1222,8 @@ Section 8 must list:
 | An unknown value is shown as "Unknown"; it never carries a value | FR-DOS-03 |
 | Every section is present; empty sections say "Not available" with a reason (`missing_section`) | FR-DOS-10 |
 | The recommendation equals the highest-ranked compliant candidate, or `null` (`invalid_recommendation`) | FR-DOS-04 |
+| A claim with a value has the value's `basis`, `source`, and `supporting_inputs` | P-51 (2026-10-31) |
+| Every claim's references equal the complete transitive closure, sorted, with no unresolved dependency or cycle (`invalid_reference`, `missing_trace`) | FR-DOS-02; D-F (2026-10-31) |
 
 ### 10.7 Failure behavior
 
@@ -1221,10 +1234,10 @@ Validation failure is **not** an exception. `valid = false` is returned, and the
 **Partial illustration, not schema-valid.** This example shows only the shape of a derived claim's value, basis, and references. It omits required fields from the current contract:
 
 - the claim-level `supporting_inputs` (§10.4);
-- the claim-level `source`, whose value for TRACE-computed claims is undefined (C-10, §1.6 item 6);
+- the claim-level `source` (propagated, §1.6);
 - the nested `TracedValue` fields `source`, `supporting_inputs`, `basis_summary`, `null_meaning`, and `unknown_reason` (§1.3).
 
-The claim-level and value-level provenance relationship is also open (P-51). The JSON below is syntactically valid, but that does not make it a valid Pydantic instance of `MaterialClaim`.
+With P-51 resolved, the claim's `basis`, `source`, and `supporting_inputs` must equal the value's (§10.4 rules). The JSON below is syntactically valid, but that does not make it a valid Pydantic instance of `MaterialClaim`.
 
 ```json
 {
@@ -1262,10 +1275,11 @@ Application layer. Called only by FastAPI route handlers (architecture §9.5). E
 | `current_run_id` | `Id \| None` | Latest valid run of the decision variant |
 | `current_dossier_version` | `str \| None` | |
 | `recommended_candidate_id` | `str \| None` | |
-| `approval` † | `{candidate_id, dossier_version, approver_id, comment: str \| None, acknowledgements: list[str], approved_at} \| None` | |
-| `rejection` † | `{reason: str, rejected_by, rejected_at} \| None` | |
+| `source` | `Source` | `trace_workflow` (owner decision D-C, 2026-10-31). The recommendation's provenance is on the linked run, dossier, and recommendation claim. |
+| `approval` † | `{candidate_id, dossier_version, audit_id: int} \| None` | The approver, comment, acknowledgements, and time are in the user-action audit entry `audit_id` (`source = user_input`; D-C) |
+| `rejection` † | `{audit_id: int} \| None` | The reason, rejecting user, and time are in that user-action audit entry (D-C) |
 | `execution` † | `{source: "simulated", executed_by, executed_at} \| None` | FR-ORC-07 |
-| `withdrawal` † | `{reason: str, withdrawn_by, withdrawn_at} \| None` | FR-SEN-16 |
+| `withdrawal` † | `{audit_id: int} \| None` | FR-SEN-16; the reason, user, and time are in that user-action audit entry (D-C) |
 
 ### 11.4 State transitions (unchanged from spec §7.8)
 
@@ -1341,7 +1355,7 @@ Client-supplied compliance flags, user IDs, roles, and approver names are ignore
 ```json
 {"request": {"candidate_id": "OPT-A", "dossier_version": "9f2c…", "comment": "Use stock transfer"},
  "result": {"decision_id": "scn-insulin", "state": "APPROVED",
-            "approval": {"candidate_id": "OPT-A", "dossier_version": "9f2c…", "approver_id": "alice"}}}
+            "approval": {"candidate_id": "OPT-A", "dossier_version": "9f2c…", "audit_id": 42}}}
 ```
 
 ### 11.7 Audit entry (FR-AUD-02)
@@ -1358,7 +1372,7 @@ Client-supplied compliance flags, user IDs, roles, and approver names are ignore
 | `rule_set_version` | `str \| None` | Yes where relevant |
 | `analyzer_id`, `analyzer_version` | `str \| None` | Where relevant |
 | `variant_id`, `run_id`, `dossier_version` | `Id \| None`, `Id \| None`, `str \| None` | Where relevant |
-| `source` | `Source` | Yes |
+| `source` | `Source` | Yes: `user_input` for user actions; the summarized record's source for entries summarizing a data record; `sap_genai_hub` for LLM outputs (FR-AUD-06); `trace_workflow` for pure state transitions (D-D, 2026-10-31) |
 | `authoritative` | `bool \| None` | `false` for LLM outputs (FR-AUD-06) |
 | `model_name` | `str \| None` | For LLM outputs: the model, or `template` |
 
@@ -1458,7 +1472,7 @@ All codes are † (Recommended names). Statuses follow architecture §9.4.
 | P-48 | `simulated_fixture` from clients | Whether a client may submit that `source_type` | — (decision needed) |
 | P-49 | `name: value` parsing (FR-SEN-07, Should) | Matching rules: case, whitespace, value and unit syntax | — (decision needed before FR-SEN-07 is built) |
 | P-50 | Proposed facts | `basis` before user confirmation (`key_value_parse`, `llm_proposed`) | — (decision needed) |
-| P-51 | `MaterialClaim` provenance when `value` is present | Spec §7.7 gives a claim a `basis` and references, FR-API-20 requires `supporting_inputs` on derived claims, and the claim also holds a `TracedValue` with its own `basis` and `supporting_inputs`. The sources do not say whether claim-level `basis` must equal `value.basis`, or whether claim-level `supporting_inputs` must equal, include, or may differ from `value.supporting_inputs` (e.g., a claim combining several values). | — (decision needed; both fields remain required in the meantime) |
+| P-51 | `MaterialClaim` provenance when `value` is present | Relationship between claim-level and value-level provenance | **Approved by owner (2026-10-31):** one atomic material assertion per claim; with a value, the claim's `basis`, `source`, and `supporting_inputs` equal the value's; complete transitive references (§10.4 rules) |
 
 ---
 
@@ -1477,7 +1491,7 @@ These are identified, not resolved.
 | C-07 | Approving a non-compliant candidate returns "403 or 422" | EC-ORC-01 | One code must be chosen (architecture ADR-15) |
 | C-08 | Every output needs a formula or rule ID in its trace, but Stock-out Clock rules have no IDs | FR-TRC-01, FR-TRC-04 vs. spec §8 | **Resolved** (2026-10-31): owner approved `CLK-01` to `CLK-08` with rule version `clock-v1` (spec §8.3, `CLAUDE.md` §3.3). |
 | C-09 | `rule_set_version` (FR-GDP-05) vs. rule-pack `version` (FR-CMP-01) | Spec §10.8 | Whether these are the same string is unclear |
-| C-10 | FR-API-20 and AC-11 require `source` on every record, but the `Source` values name only originating systems (`simulated`, `user_input`, `sap_hana_cloud`, `sap_genai_hub`), not TRACE itself | Spec §7.1 vs. FR-API-20, NFR-07, AC-11 | Established assignments and the unresolved categories are listed in §1.6 items 5 and 6. The `source` value for TRACE-computed and mixed-origin records is undefined; AC-11 restricts it to `simulated` or `user_input` in the MVP. Blocks final response contracts for those models, their AC-11 `source` checks, and FR-UI-14 badge behavior (§1.6 item 7); does not block engine development. |
+| C-10 | FR-API-20 and AC-11 require `source` on every record, but the `Source` values name only originating systems, not TRACE itself | Spec §7.1 vs. FR-API-20, NFR-07, AC-11 | **Resolved (2026-10-31):** direct vs. propagated source with complete data dependencies; `trace_workflow` for workflow-only records (AC-11 amended); decision record and pure state-transition audit entries use `trace_workflow` (§1.6). Open: D-E2, SAP precedence, LLM-proposed facts. |
 | C-11 | FR-TRC-01 needs a rule ID for every output, and FR-TRC-02 ends the recommendation trace at a "selection rule", but no document defined IDs for the six ranking keys or the selection rule | FR-TRC-01, FR-TRC-02, AC-43 vs. spec §10.7, `CLAUDE.md` §5 | **Resolved** (2026-10-31): owner approved `REC-RANK-01` to `REC-RANK-06` (the FR-REC-04 keys in order) and `REC-SELECT-01` (highest-ranked compliant candidate, or `null`), with rule version `recovery-planner-v1`, recorded as the required `VersionSet.recovery_planner_version` (spec §10.7, `CLAUDE.md` §5). |
 
 ---

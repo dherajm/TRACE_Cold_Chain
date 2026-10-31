@@ -7,6 +7,7 @@ field is defined, with `permitted_null_meanings(...)`.
 """
 
 from collections import Counter
+from collections.abc import Iterable
 from typing import Annotated, Any, Generic, Literal, Self, TypeVar, get_args
 
 from pydantic import AfterValidator, JsonValue, Strict, model_validator
@@ -36,6 +37,11 @@ def _reject_floats(value: JsonValue) -> JsonValue:
 IntegerJsonValue = Annotated[JsonValue, AfterValidator(_reject_floats)]
 
 
+def reject_workflow_source(source: Source) -> None:
+    if source == Source.TRACE_WORKFLOW:
+        raise ValueError("trace_workflow is only for workflow-only records; a value always has data lineage")
+
+
 def _require_supporting_inputs_if_derived(basis: Basis, supporting_inputs: list["SupportingInput"]) -> None:
     if basis == Basis.DERIVED and not supporting_inputs:
         raise ValueError("supporting_inputs must be non-empty when basis is 'derived'")
@@ -46,8 +52,21 @@ class InputRef(ContractModel):
     id: Id
     path: str | None  # path syntax is P-07
 
+    @model_validator(mode="after")
+    def _run_output_needs_path(self) -> Self:
+        # D-F: `id` is the producing trace entry's trace_id; `path` must equal its output_ref.
+        if self.kind == "run_output" and (self.path is None or not self.path.strip()):
+            raise ValueError("a run_output reference needs the producing entry's output_ref as its path")
+        return self
+
 
 class SupportingInput(ContractModel):
+    """A reference plus a snapshot of the value and basis read at calculation time.
+
+    It has no `source`: the referenced record's source is fixed at creation and
+    resolved through `ref` (owner decision, 2026-10-31).
+    """
+
     ref: InputRef
     basis: Basis
     value: IntegerJsonValue
@@ -69,6 +88,7 @@ class TracedValue(ContractModel, Generic[T]):
 
     @model_validator(mode="after")
     def _check_provenance(self) -> Self:
+        reject_workflow_source(self.source)
         if self.basis == Basis.UNKNOWN:
             if self.value is not None:
                 raise ValueError("value must be null when basis is 'unknown'")
@@ -92,6 +112,26 @@ class TracedValue(ContractModel, Generic[T]):
             if dict(self.basis_summary) != counts:
                 raise ValueError("basis_summary must equal the counts of bases among supporting_inputs")
         return self
+
+
+def propagate_source(contributing_sources: Iterable[Source | str]) -> Source:
+    """Propagated source of a TRACE-computed result (spec §7.1; C-10 resolved 2026-10-31).
+
+    Pass the sources of the result's supporting inputs: every data value its
+    rules read, excluding configuration. `simulated` if any is simulated;
+    `user_input` if all are user input. Raises ValueError for an empty set
+    (D-E2, open), for SAP sources (precedence undecided), and for
+    `trace_workflow`, which is never a data input.
+    """
+    sources = {Source(source) for source in contributing_sources}
+    if not sources:
+        raise ValueError("no contributing inputs: the source of a result without a data origin is not decided (D-E2)")
+    if Source.TRACE_WORKFLOW in sources:
+        raise ValueError("trace_workflow records are never data inputs")
+    undecided = sources - {Source.SIMULATED, Source.USER_INPUT}
+    if undecided:
+        raise ValueError(f"source precedence for {sorted(undecided)} is not decided")
+    return Source.SIMULATED if Source.SIMULATED in sources else Source.USER_INPUT
 
 
 def permitted_null_meanings(*meanings: NullMeaning) -> AfterValidator:
@@ -129,6 +169,7 @@ class InputValue(ContractModel, Generic[T]):
 
     @model_validator(mode="after")
     def _check_provenance(self) -> Self:
+        reject_workflow_source(self.source)
         _require_supporting_inputs_if_derived(self.basis, self.supporting_inputs)
         if self.basis == Basis.ASSUMPTION:
             if self.assumption_kind is None:
