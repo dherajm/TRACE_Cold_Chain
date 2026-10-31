@@ -9,6 +9,8 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+import pytest
+
 APP_DIR = Path(__file__).resolve().parents[2] / "app"
 
 DOMAIN_PACKAGES = (
@@ -31,6 +33,12 @@ def _within(module: str, package: str) -> bool:
 
 def _is_stdlib(module: str) -> bool:
     return module.split(".")[0] in sys.stdlib_module_names
+
+
+def _own_engine(module: str, target: str) -> bool:
+    """An engine package's modules may import each other (e.g. app.engines.ttce.*), but not another engine."""
+    parts = module.split(".")
+    return len(parts) >= 3 and _within(target, ".".join(parts[:3]))
 
 
 def _module_name(path: Path, app_dir: Path) -> str:
@@ -71,7 +79,9 @@ def violations(graph: dict[str, set[str]]) -> list[str]:
                 _is_stdlib(target) or _within(target, "pydantic") or _within(target, "app.models")
             ):
                 found.append(f"{module} -> {target}: models import only the standard library, pydantic, and models")
-            if _within(module, "app.engines") and not (_is_stdlib(target) or _within(target, "app.models")):
+            if _within(module, "app.engines") and not (
+                _is_stdlib(target) or _within(target, "app.models") or _own_engine(module, target)
+            ):
                 found.append(f"{module} -> {target}: engines import only models and the standard library")
             if _within(module, "app.engines") and any(_within(target, m) for m in IMPURE_STDLIB):
                 found.append(f"{module} -> {target}: engines must not read clocks, use randomness, or do I/O")
@@ -96,6 +106,57 @@ def test_scan_covers_m1_modules() -> None:
     assert "app.models.common" in graph["app.models.provenance"]
 
 
+def test_scan_covers_ttce_modules() -> None:
+    graph = scan(APP_DIR)
+    assert {f"app.engines.ttce.{name}" for name in ("rules", "inputs", "timeline", "cost", "quotes", "estimate")} <= set(graph)
+
+
+def test_scan_covers_recovery_modules() -> None:
+    graph = scan(APP_DIR)
+    assert {f"app.recovery.{name}" for name in ("inputs", "candidates", "evaluate", "ranking", "planner")} <= set(graph)
+    # The Planner calls the Stock-out Clock as a pure library (contracts §6.2).
+    assert "app.engines.stockout.clock" in graph["app.recovery.evaluate"]
+
+
+@pytest.mark.parametrize(
+    ("package", "allowed"),
+    [
+        # Architecture §16.2: interpreter, evidence, and router depend on models; the router also on the analyzers.
+        ("app.interpreter", ("app.models", "app.interpreter", "pydantic")),
+        ("app.evidence", ("app.models", "app.evidence", "pydantic")),
+        ("app.router", ("app.models", "app.router", "app.analyzers")),
+        # Analyzers may compose engines and the Planner (architecture §5.2 rule 3), never other components.
+        ("app.analyzers", ("app.models", "app.analyzers", "app.engines", "app.recovery")),
+    ],
+)
+def test_m6_packages_depend_only_on_what_the_architecture_allows(package: str, allowed: tuple[str, ...]) -> None:
+    graph = scan(APP_DIR)
+    modules = {m for m in graph if _within(m, package)}
+    assert len(modules) > 1, package
+    for module in modules:
+        for target in graph[module]:
+            assert _is_stdlib(target) or any(_within(target, a) for a in allowed), (module, target)
+
+
+def test_m6_packages_read_no_files() -> None:
+    # Keyword tables and evidence come in as parsed data; the orchestrator does the I/O.
+    graph = scan(APP_DIR)
+    for module, imported in graph.items():
+        if any(_within(module, p) for p in ("app.interpreter", "app.evidence", "app.router", "app.analyzers")):
+            assert not any(_within(t, m) for t in imported for m in ("pathlib", "io", "os", "json", "open")), module
+
+
+def test_compliance_imports_only_models_and_the_standard_library() -> None:
+    # Architecture §16.2: compliance depends on models only; it never reads engines, the Planner, or files.
+    graph = scan(APP_DIR)
+    modules = {m for m in graph if _within(m, "app.compliance")}
+    assert {f"app.compliance.{name}" for name in ("inputs", "gdp_rules", "framework")} <= modules
+    for module in modules:
+        for target in graph[module]:
+            assert _is_stdlib(target) or _within(target, "app.models") or _within(target, "app.compliance"), (module, target)
+            assert not any(_within(target, m) for m in ("pathlib", "io", "os", "json")), (module, target)
+
+
 def test_import_rules_hold() -> None:
     assert violations(scan(APP_DIR)) == []
 
@@ -116,6 +177,8 @@ def test_checker_detects_violations(tmp_path: Path) -> None:
         "engines/__init__.py": "",
         "engines/ttce/__init__.py": "",
         "engines/ttce/timeline.py": "from ...models import common\nimport fastapi\n",
+        "engines/ttce/cost.py": "from app.engines.ttce.timeline import x\nfrom .rules import y\n",
+        "engines/ttce/estimate.py": "from app.engines.stockout import clock\n",
         "engines/stockout/__init__.py": "",
         "engines/stockout/clock.py": "from dataclasses import dataclass\nfrom datetime import date\nimport random\n",
         "recovery/__init__.py": "",
@@ -145,6 +208,9 @@ def test_checker_detects_violations(tmp_path: Path) -> None:
     # The relative import of models is allowed; only fastapi is flagged.
     assert hits("app.engines.ttce.timeline")
     assert all(" -> fastapi:" in v for v in hits("app.engines.ttce.timeline"))
+    # An engine's own modules may import each other; another engine may not be imported.
+    assert hits("app.engines.ttce.cost") == []
+    assert any("app.engines.stockout" in v for v in hits("app.engines.ttce.estimate"))
     assert any("app.orchestrator" in v for v in hits("app.recovery.rank"))
     assert any("sqlite3" in v for v in hits("app.recovery.rank"))
     assert any("app.llm" in v for v in hits("app.auth.users"))

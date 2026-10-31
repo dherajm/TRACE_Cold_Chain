@@ -1,0 +1,18 @@
+{
+  "rule_pack_id": "gdp_cold_chain_demo",
+  "rule_pack_version": "v2",
+  "rule_set_version": "gdp_cold_chain_demo-v2-thresholds-1",
+  "applicability": {"regulatory_profiles": ["gdp_cold_chain"]},
+  "rules": [
+    "GDP-TEMP-01",
+    "GDP-TEMP-02",
+    "GDP-TEMP-03",
+    "GDP-TEMP-04",
+    "GDP-PARTNER-01",
+    "GDP-PARTNER-02",
+    "GDP-TRANSIT-01",
+    "GDP-STATUS-01",
+    "GDP-TRACE-01"
+  ],
+  "thresholds": {"product_min_c": 2, "product_max_c": 8, "freezing_max_c": 0}
+}
