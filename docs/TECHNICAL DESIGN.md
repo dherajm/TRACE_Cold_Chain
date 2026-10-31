@@ -349,7 +349,7 @@ Every module below is pure unless marked **shell**. "Contract" refers to `AGENT_
 | Dossier | §10 | `dossier/` | `build_dossier`, `validate_dossier`, `compute_dossier_version` | `DossierRequest` | `Dossier`, `MaterialClaim`, `TraceEntry`, `DossierValidation` | EC-DOS-*, AC-23 |
 | Orchestrator | §11 | `orchestrator/` | §7 use cases | API request models | Decision record, `Run`, `Dossier`, `AuditEntry` | EC-ORC-*, AC-04 to AC-09 |
 
-**Still pending or ambiguous in the models** (all listed in §18). The `TracedValue` and `null_meaning` structure is approved (P-05). Open: unit strings (P-06); output paths (P-07); version strings (P-08); `required_group` (P-17); supply-option compliance attributes (P-25); `MaterialClaim` claim vs. value provenance (P-51); `source` for computed records (C-10); Clock trace rule IDs (C-08); dossier hash scope (C-01); dossier on every run (C-02).
+**Still pending or ambiguous in the models** (all listed in §18). The `TracedValue` and `null_meaning` structure is approved (P-05). Open: unit strings (P-06); output paths (P-07); version strings (P-08); `required_group` (P-17); supply-option compliance attributes (P-25); `MaterialClaim` claim vs. value provenance (P-51); `source` for computed records (C-10); Clock trace rule IDs (C-08); dossier on every run (C-02).
 
 ---
 
@@ -490,10 +490,10 @@ Transport-alternative rules (TF-1) are not blocked by P-25.
 |----------|------|-------|
 | `build_dossier(req: DossierRequest, ids) -> Dossier` | Spec §7.7; FR-DOS-01, FR-DOS-04 to FR-DOS-06, FR-DOS-10 | Ten sections; template rationale; "Not available" with reason; section 8 lists assumptions, unverified evidence, limitations, the spec §9.7 TTCE limitations, excluded cost items, and the simulated notice |
 | `validate_dossier(d, trace_entries, known_refs) -> DossierValidation` | FR-DOS-02, FR-DOS-03, FR-TRC-04 | Missing basis; unresolved references; derived claims without trace references; derived claims without claim-level `supporting_inputs`; values carried with `basis = "unknown"` |
-| `canonical_json(obj) -> bytes` | FR-DOS-07 | UTF-8, sorted keys, no insignificant whitespace, integers only (architecture §7.6, Recommended) |
-| `compute_dossier_version(d) -> str` | FR-DOS-07; scope **C-01** | SHA-256 of `canonical_json(hash_view(d))`. `hash_view` is the only place that defines scope (§18 C-01). Owner-pending default: sections 1–9 and the version set, excluding run and variant IDs, timestamps, section 10, LLM narrative, and the `dossier_version` field inside section 9, since a hash cannot contain itself. |
+| `canonical_json(obj) -> bytes` | FR-DOS-07; ADR-09A | UTF-8, recursively sorted keys, no insignificant whitespace, floats rejected (never coerced), list order preserved (architecture §7.6; **confirmed by the owner**) |
+| `compute_dossier_version(d) -> str` | FR-DOS-07; scope ADR-09B / C-01 (**resolved**) | SHA-256 of `canonical_json(hash_view(d))`. `hash_view` is the only place that defines scope (§18 C-01). **Owner-confirmed scope:** sections 1–9 and the model and dataset versions, excluding run and variant IDs, timestamps, section 10, LLM narrative, and the `dossier_version` field inside section 9, since a hash cannot contain itself. Not built until its contract-facing inputs exist (`Dossier`, `MaterialClaim`: C-10, P-40, P-51). |
 
-**Tests:** EC-DOS-01 to EC-DOS-04; AC-23; reset reproduces the baseline version (AC-39, EC-WS-10), which depends on C-01; identical-input determinism (AC-15).
+**Tests:** EC-DOS-01 to EC-DOS-04; AC-23; reset reproduces the baseline version (AC-39, EC-WS-10), enabled by the C-01 / ADR-09B scope; identical-input determinism (AC-15).
 
 ---
 
@@ -973,7 +973,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | **M4 Recovery Planner** | 4 | `recovery/` | M2, M3 | `unit/recovery`, insulin and TF-1 ranking regressions | AC-02, AC-28, EC-REC-* | P-26 and P-27 are TD defaults; C-10 gates contract-facing `CandidateEvaluation` outputs. |
 | **M5 Compliance Engine** | 5 | `compliance/` + rule pack v2 | M1, M3 | `unit/compliance`, `regression/test_insulin_compliance.py` | AC-03, AC-30 to AC-33, EC-GDP-* | **P-25 / C-05, C-03, C-09, P-30**; C-10 gates contract-facing `ComplianceResult` outputs. |
 | **M6 Interpreter, Evidence, Router** | 6 | `interpreter/`, `evidence/`, `router/`, `analyzers/base.py`, analyzer `schema.py` + `coverage.py` | M1 | `unit/interpreter`, `unit/evidence`, `unit/router`, `analyzers/` | AC-21, AC-22, AC-24, EC-SEN-*, EC-EVD-*, EC-RTE-* | **P-11, P-15, P-34, P-37, P-38, P-39, P-46, P-47, P-48**; C-10 gates construction/validation of affected scenario, fact, clarification, routing, and coverage records, plus derived `InputValue` values. P-13 and P-17 are TD defaults; P-50 is deferred outside the MVP. |
-| **M7 Traces and Dossier** | 7 | `traces/`, `dossier/` | M2 to M5 | `unit/dossier`, `unit/traces` | AC-23, EC-DOS-*, EC-TRC-01 | **C-01, C-02, C-08, P-51**; C-10 gates contract-facing `TraceEntry`, `MaterialClaim`, and `Dossier` models. P-40 is a TD default, not an owner prerequisite. |
+| **M7 Traces and Dossier** | 7 | `traces/`, `dossier/` | M2 to M5 | `unit/dossier`, `unit/traces` | AC-23, EC-DOS-*, EC-TRC-01 | **C-02, C-08, P-51** (C-01 resolved by ADR-09B); C-10 gates contract-facing `TraceEntry`, `MaterialClaim`, and `Dossier` models. P-40 is a TD default, not an owner prerequisite. |
 | **M8 Simulation Workspace** | 8 | `workspace/`, analyzer `controls.py`, `run.py`, `required_data.py`, `dossier_content.py` | M2 to M7 | `unit/workspace`, `analyzers/`, TF-1 variant regressions | AC-29 to AC-38, AC-39, AC-41, AC-42 | **P-31, P-33, ADR-23**; P-32 is a TD default. C-10 gates contract-facing `Workspace`, `Variant`, and `Run` outputs. |
 | **M9 Orchestrator, persistence, audit, auth** | 9 | `orchestrator/` (incl. `persistence/`, `provenance.py`), `auth/` | M1 to M8 | `orchestrator/`, `persistence/`, `unit/auth` | AC-04 to AC-09, AC-18, AC-25, EC-ORC-*, EC-AUTH-* | **ADR-05/06/07, ADR-22 / P-41, ADR-31 / P-36, ADR-32**; C-10 must already be resolved before end-to-end domain records are assembled. P-43 is an API decision for M10. |
 | **M10 API** | 10 | `api/`, `main.py` | M9 | `api/`, `e2e/` | AC-11, AC-16, AC-19, AC-44, AC-45, AC-46 to AC-49 | **ADR-15, ADR-16 / P-42, P-43, ADR-33, C-07**; all C-10 assignments must be resolved for returned domain records. |
@@ -1053,7 +1053,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 
 | ID | Topic | Class | Preferred resolution | Implementation impact | Blocks |
 |----|-------|-------|----------------------|----------------------|--------|
-| C-01 | Dossier hash scope vs. reproducibility | Owner | Hash sections 1–9 plus versions; exclude run and variant IDs, timestamps, section 10, LLM narrative, and the version field itself. Record the scope version in `dossiers.hash_scope_version`. | `dossier/canonical.py::hash_view` only | M7 (AC-15, AC-39, EC-WS-10) |
+| C-01 | Dossier hash scope vs. reproducibility | **Approved** (owner, 2026-10-31, architecture ADR-09B) | Hash sections 1–9 plus model and dataset versions; exclude run and variant IDs, timestamps, section 10, LLM narrative, and the version field itself. Canonical form per ADR-09A. Record the scope version in `dossiers.hash_scope_version`. Rationale: AC-15 determinism and AC-39 / EC-WS-10 reset reproducibility. | `dossier/canonical.py::hash_view` only | — (implementation still waits on C-10, P-40, P-51 for its inputs) |
 | C-02 | Dossier on every run vs. decision-variant runs only | Owner | Every run (FR-WS-07 and FR-WS-14 need it) | `dossiers` row per run | M7 |
 | C-03 | Partner qualification: dataset flag vs. rule-config list | Owner | Use the dataset `qualified` flag for transport alternatives; treat the rule-config list as the thresholds' version anchor. Needs a spec amendment. | `gdp_rules.partner_01` input | M5 |
 | C-04 | FR-TTC-05 "HTTP 422" for a pure engine | Owner (low risk) | Validate at the workspace and intake boundary (ADR-19); the engine checks a precondition | `workspace/edits.py` | — |
@@ -1132,7 +1132,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | ADR-06 | Transactions | Pending Confirmation | Owner | §8.4 | M9 |
 | ADR-07 | Audit storage | Pending Confirmation | Owner | Same database | M9 |
 | ADR-08 | Single worker + locks | Recommended | TD | Adopted (§8.5) | — |
-| ADR-09 | Hash scope | Pending Confirmation (source inconsistency) | Owner | = C-01 | M7 |
+| ADR-09 | Canonical JSON and hash scope | **Confirmed by the owner** (ADR-09A, ADR-09B) | Approved | = C-01 | — |
 | ADR-10 | JSON config and data | Recommended | TD | Adopted | — |
 | ADR-11 | Workspace ID | Pending Confirmation | Owner | = P-31 | M8 |
 | ADR-12 | Frontend state | Pending Confirmation | Owner | Built-in React state | M11 |
@@ -1167,7 +1167,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 3. **Before M3 is finished:** P-23.
 4. **Before M5 is finished:** P-25 / C-05, C-03, C-09, P-30.
 5. **Before M6 is finished:** P-11, P-15, P-34, P-37, P-38, P-39, P-46, P-47, P-48.
-6. **Before M7 is finished:** C-01 / ADR-09, C-02 / ADR-26, C-08, P-51.
+6. **Before M7 is finished:** C-02 / ADR-26, C-08, P-51. (C-01 / ADR-09 approved 2026-10-31.)
 7. **Before M8 is finished:** ADR-11 / P-31, P-33, ADR-23.
 8. **Before M9 is finished:** ADR-05/06/07, ADR-22 / P-41, ADR-31 / P-36, ADR-32.
 9. **Before M10 is finished:** ADR-15, ADR-16 / P-42, P-43, C-07, ADR-33.

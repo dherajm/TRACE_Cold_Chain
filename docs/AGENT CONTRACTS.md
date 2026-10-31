@@ -1136,7 +1136,7 @@ Pure, called by the orchestrator after compliance evaluation and recommendation 
 | `trace` | `list[TraceEntry]` | Yes |
 | `versions` | `VersionSet` | Yes |
 | `required_acknowledgements` | `list[str]` | Yes; may be empty (`acknowledge_no_rule_pack` only under FR-CMP-04, **Should**) |
-| `audit_history` | `list[AuditEntry]` | Yes, for section 10. Hash treatment: **C-01** |
+| `audit_history` | `list[AuditEntry]` | Yes, for section 10. Excluded from the hash (C-01, approved: architecture ADR-09B) |
 | `now` | `UtcTimestamp` | Yes |
 
 ### 10.4 Output `Dossier`
@@ -1144,13 +1144,13 @@ Pure, called by the orchestrator after compliance evaluation and recommendation 
 | Field | Type | Notes |
 |-------|------|-------|
 | `sections` | Ten ordered sections, as in spec §7.7 | Each is `{number: 1..10, title: str, available: bool, not_available_reason: str \| None, claims: list[MaterialClaim], content: JSON}` |
-| `dossier_version` | `str` | SHA-256 hex of the canonical JSON. Canonical form and hash scope: **C-01**. |
+| `dossier_version` | `str` | SHA-256 hex of the canonical JSON of the hash projection. Canonical form: architecture ADR-09A. Scope: sections 1–9 and the model and dataset versions (C-01, approved: ADR-09B). |
 | `versions` | `VersionSet` | |
 | `recommended_candidate_id` | `str \| None` | |
 | `approvable_candidate_ids` | `list[str]` | Compliant candidates (section 9) |
 | `required_role` | `Literal["approver"]` | Section 9 |
 | `simulated_notice` | `bool` | True when any data is simulated |
-| `run_id`, `variant_id`, `generated_at` | `Id`, `Id`, `UtcTimestamp` | Excluded from the hash under the recommended scope (C-01) |
+| `run_id`, `variant_id`, `generated_at` | `Id`, `Id`, `UtcTimestamp` | Excluded from the hash (C-01, approved: ADR-09B). LLM narrative and `dossier_version` itself are also excluded. |
 
 Section 8 must list:
 
@@ -1460,7 +1460,7 @@ These are identified, not resolved.
 
 | ID | Conflict | Where | Effect on contracts |
 |----|----------|-------|---------------------|
-| C-01 | The dossier includes run and variant IDs (section 1) and the audit history (section 10), and `dossier_version` hashes the "canonical dossier JSON". Yet reset and identical inputs must reproduce the same version. | Spec §7.7, FR-DOS-07 vs. FR-WS-06, AC-15, AC-39, EC-WS-10 | Hash scope undefined. Recommended: exclude IDs, timestamps, and section 10 (architecture ADR-09). |
+| C-01 | The dossier includes run and variant IDs (section 1) and the audit history (section 10), and `dossier_version` hashes the "canonical dossier JSON". Yet reset and identical inputs must reproduce the same version. | Spec §7.7, FR-DOS-07 vs. FR-WS-06, AC-15, AC-39, EC-WS-10 | **Resolved:** owner approved architecture ADR-09 on 2026-10-31. ADR-09A fixes the canonical JSON form; ADR-09B hashes sections 1–9 plus model and dataset versions and excludes run and variant IDs, timestamps, section 10, LLM narrative, and `dossier_version` itself, so AC-15 and AC-39 / EC-WS-10 can hold. |
 | C-02 | Dossier generated "for every run of the decision variant" vs. "in every run" | Spec §7.7 vs. FR-DOS-01; FR-WS-07 and FR-WS-14 need a dossier per variant | `Run.dossier` required or optional? Recommended: every run (architecture ADR-26). |
 | C-03 | Carrier qualification comes from a `qualified` flag in the dataset, but FR-GDP-05 places a "qualified-partner list" in the rule config | Spec §7.6 vs. FR-GDP-05 | Which input `GDP-PARTNER-01` uses is unclear |
 | C-04 | FR-TTC-05 says the pure TTCE requirement "returns HTTP 422" | FR-TTC-05 vs. FR-TTC-01, FR-TTC-02 (pure) | Validation placed at the workspace and intake boundary (architecture ADR-19) |

@@ -715,15 +715,15 @@ Runs are never updated or deleted (Confirmed: spec §6.6, §7.5). Replay (Should
 
 ### 7.6 Dossier versioning with SHA-256
 
-`dossier_version` is the SHA-256 hash of the dossier's canonical JSON (Confirmed: FR-DOS-07). The architecture needs two things the source documents do not define:
+`dossier_version` is the SHA-256 hash of the dossier's canonical JSON (Confirmed: FR-DOS-07). The source documents do not define two things, so the project owner approved ADR-09 on 2026-10-31 as ADR-09A (canonical JSON) and ADR-09B (hash scope):
 
-1. **Canonical JSON form.** Recommended: UTF-8, keys sorted, no insignificant whitespace, integers only for quantities and money (already required), and lists in a defined order.
-2. **Which content is hashed.** This is an **inconsistency to resolve** (ADR-09):
+1. **Canonical JSON form (ADR-09A, Confirmed by the owner).** UTF-8 encoding; object keys sorted recursively; no insignificant whitespace; floating-point values rejected, never coerced (integers only, `CLAUDE.md` §4.2); list order preserved, never sorted by the serializer. Lists must therefore already be in their documented order when they reach it (for example, ascending ID, P-21).
+2. **Which content is hashed (ADR-09B, Confirmed by the owner; resolves the inconsistency below and C-01):
    - The dossier contains section 10 (audit history) and, in section 1, variant and run IDs (spec §7.7).
    - The spec also requires reset-to-baseline to reproduce the baseline run's `dossier_version` (FR-WS-06, AC-39, EC-WS-10), and identical inputs to give identical dossier versions (AC-15).
    - If run IDs, variant IDs, generation timestamps, or the growing audit history were hashed, those requirements could not hold. Every audited event, including a refused approval, would also change the version and could make approval impossible.
    
-   **Recommended:** hash sections 1 to 9 and the model and dataset versions, excluding run IDs, variant IDs, timestamps, and the audit history section, which is rendered live from the audit log. Pending confirmation.
+   **Decision (ADR-09B):** the hash projection includes sections 1 to 9 and the model and dataset versions. It excludes run IDs, variant IDs, timestamps, section 10 (audit history, rendered live from the audit log), any LLM-generated narrative, and the `dossier_version` field itself. **Rationale:** identical inputs give identical versions (AC-15), reset-to-baseline reproduces the baseline version (FR-WS-06, AC-39, EC-WS-10), and audit events or regenerated narrative cannot change the version and race an approval. Any change to sections 1 to 9 or to a version still produces a new `dossier_version` (FR-DOS-07).
 
 ### 7.7 Model and dataset version tracking
 
@@ -1095,7 +1095,7 @@ Statuses: **Confirmed** (required by the source documents), **Recommended** (pro
 | ADR-06 | Transaction strategy | FR-AUD-04, FR-ORC-09 | One transaction per use case including all audit entries; separate audit-only transaction for refusals; guarded conditional updates | Audit-first ordering with recovery (needed if JSONL) | Simple fail-closed guarantee vs. depends on ADR-05 | **Pending Confirmation** |
 | ADR-07 | Audit storage | `CLAUDE.md` §7.5 | Table in the same SQLite database | JSONL file | Atomicity vs. human-readable file | **Pending Confirmation** |
 | ADR-08 | Process model and locks | FR-AUTH-04, FR-AUTH-10, spec §6.6 | Single uvicorn worker; per-variant and per-decision in-process locks | Multiple workers with database-level locking | Correct in-memory sessions and simple ordering vs. no horizontal scaling (not needed) | Recommended |
-| ADR-09 | Dossier hash scope and canonical JSON | FR-DOS-07; spec §7.7 includes audit history and variant and run IDs; FR-WS-06, AC-15, AC-39 require reproducible versions | Hash sections 1–9 plus versions; exclude run and variant IDs, timestamps, and section 10; canonical JSON with sorted keys | Hash everything (breaks reset equality and makes approval racy) | Correct reproducibility vs. a documented exclusion list | **Pending Confirmation** (source inconsistency) |
+| ADR-09 | Dossier hash scope and canonical JSON | FR-DOS-07; spec §7.7 includes audit history and variant and run IDs; FR-WS-06, AC-15, AC-39 require reproducible versions | **ADR-09A:** UTF-8, recursively sorted keys, no insignificant whitespace, floats rejected, list order preserved. **ADR-09B:** hash sections 1–9 plus model and dataset versions; exclude run and variant IDs, timestamps, section 10, LLM narrative, and `dossier_version` itself (§7.6) | Hash everything (breaks reset equality and makes approval racy) | Correct reproducibility vs. a documented exclusion list | **Confirmed by the project owner, 2026-10-31** (resolves the source inconsistency and C-01) |
 | ADR-10 | Dataset and config file format | "Versioned config" (FR-CMP-01, FR-SEN-05); dataset location (`CLAUDE.md` §11) | JSON files with a version manifest; Pydantic validation on load | YAML (adds a dependency) | No new dependency vs. less comment-friendly | Recommended |
 | ADR-11 | Workspace ID | One workspace per scenario (spec §7.5); scenario and decision share an ID (spec §7.8) | Workspace ID equals scenario ID | Separate generated ID | Simpler URLs vs. less explicit | **Pending Confirmation** |
 | ADR-12 | Frontend state management | Not specified | React built-in state and context | Data-fetching cache library, Redux, Zustand | No new dependency vs. more manual request tracking | **Pending Confirmation** |
