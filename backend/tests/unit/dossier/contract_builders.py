@@ -43,7 +43,8 @@ TF1_FACTS = [
 class DossierRun:
     def __init__(self, pipeline: Any, facts: list[Fact] | None = None,
                  evidence: list[EvidenceRecord] | None = None, acknowledgements: list[str] | None = None,
-                 claim_kinds: dict[str, Any] | None = None, audit_history: list[AuditEntry] | None = None) -> None:
+                 claim_kinds: dict[str, Any] | None = None, audit_history: list[AuditEntry] | None = None,
+                 run_id: str = "run-1", variant_id: str = "var-1") -> None:
         p = self.pipeline = pipeline
         self.resolve = closure_resolver(p.trace.entries)
         claims = transport_dossier_claims(baseline_arrival=p.run.output.baseline_arrival,
@@ -53,12 +54,12 @@ class DossierRun:
         self.request = DossierRequest(
             scenario_type=ScenarioType.TRANSPORT_DISRUPTION, scenario_subtype=ScenarioSubtype.ROUTE_DISRUPTION,
             scenario_facts=facts if facts is not None else TF1_FACTS, fact_claim_kinds=fact_claim_kinds() if claim_kinds is None else claim_kinds,
-            run_id="run-1", variant_id="var-1",
+            run_id=run_id, variant_id=variant_id,
             transport_estimates=p.ttce, transport_section_note=p.run.output.transport_section_note,
             baseline_arrival=p.run.output.baseline_arrival,
             baseline_impact=p.baseline_impact, recovery=p.planner, analyzer_claims=claims, compliance_results=p.compliance,
             recommended_candidate_id=p.recommended, evidence_records=evidence or [], trace=list(p.trace.entries),
-            versions=_versions(p),
+            versions=p.run.output.versions,  # the versions the run recorded, dataset included
             required_acknowledgements=acknowledgements or [], audit_history=audit_history, now=NOW)
         self.dossier: Dossier = build_dossier(self.request, resolve=self.resolve)
 

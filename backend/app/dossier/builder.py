@@ -17,7 +17,7 @@ from typing import Any
 
 from app.dossier.canonical import compute_dossier_version
 from app.models.audit import AuditEntry
-from app.models.common import Basis, ClaimKind, ExtractionMethod, Source
+from app.models.common import Basis, ClaimKind, ExtractionMethod, Source, changed
 from app.models.dossier import MaterialClaim
 from app.models.dossier_document import (
     SECTION_TITLES,
@@ -354,7 +354,7 @@ def with_audit_history(dossier: Dossier, entries: Sequence[AuditEntry], *, decis
     Section 10 is outside the hash, so `dossier_version` never changes.
     """
     sections = [*dossier.sections[:9], audit_section(entries, decision_id), *dossier.sections[10:]]
-    return dossier.model_copy(update={"sections": sections})
+    return changed(dossier, sections=sections)
 
 
 def build_dossier(request: DossierRequest, *, resolve: ClosureResolver) -> Dossier:

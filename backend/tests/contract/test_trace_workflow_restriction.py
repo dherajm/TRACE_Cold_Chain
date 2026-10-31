@@ -166,6 +166,18 @@ def _dataset_examples() -> dict[str, dict[str, Any]]:
 EXAMPLES.update(_dataset_examples())
 
 
+def _run_example() -> dict[str, dict[str, Any]]:
+    """A real baseline run of TF-1 through the workspace (M8)."""
+    from tests.regression.dataset_pipeline import tf1_facts
+    from tests.regression.workspace_session import Session
+
+    s = Session(tf1_facts())
+    return {"Run": s.current(s.baseline_id).model_dump(mode="json")}
+
+
+EXAMPLES.update(_run_example())
+
+
 def _source_bearing_models() -> dict[str, type[BaseModel]]:
     found = {}
     for info in pkgutil.iter_modules(app.models.__path__, "app.models."):
@@ -215,7 +227,20 @@ def test_audit_entry_summarizing_a_record_keeps_its_source(source: str) -> None:
     assert MODELS["AuditEntry"].model_validate(data).source == source
 
 
-@pytest.mark.parametrize("name", sorted(EXAMPLES))
+# Records whose source is checked against what their content propagates (M8: a run's source is its outputs').
+CONTENT_SOURCED = {"Run"}
+
+
+def test_content_sourced_records_refuse_a_source_their_content_does_not_propagate() -> None:
+    for name in CONTENT_SOURCED:
+        given = EXAMPLES[name]["source"]
+        other = Source.USER_INPUT if given == Source.SIMULATED.value else Source.SIMULATED
+        assert MODELS[name].model_validate(EXAMPLES[name]).source == given
+        with pytest.raises(ValidationError, match="propagated"):
+            MODELS[name].model_validate({**EXAMPLES[name], "source": other})
+
+
+@pytest.mark.parametrize("name", sorted(set(EXAMPLES) - CONTENT_SOURCED))
 def test_data_bearing_model_accepts_data_sources(name: str) -> None:
     for source in (Source.USER_INPUT, Source.SIMULATED):
         data = {**EXAMPLES[name], "source": source}

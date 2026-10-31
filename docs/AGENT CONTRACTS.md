@@ -1075,7 +1075,7 @@ Pure logic, called by the orchestrator. The orchestrator persists variants and r
 
 ### 8.3 Records
 
-**`Workspace`** (spec §7.5): `{workspace_id: Id, scenario_id: ClientScenarioKey, baseline_variant_id: Id, variant_ids: list[Id] (≤ 10), decision_variant_id: Id}`. Whether `workspace_id` equals `scenario_id` is architecture ADR-11 (**P-31**).
+**`Workspace`** (spec §7.5): `{workspace_id: ClientScenarioKey, scenario_id: ClientScenarioKey, baseline_variant_id: Id, variant_ids: list[Id] (≤ 10), decision_variant_id: Id}`. `workspace_id` equals `scenario_id` (P-31, resolved 2026-11-01). Implemented in `app/models/workspace.py` and `app/workspace/variants.py` (M8).
 
 **`Variant`** (spec §7.5): `{variant_id: Id, name: str, parent_variant_id: Id | None, input_overrides: list[Fact], created_by: Id, locked: bool, is_baseline †: bool}`. The baseline is immutable. Overrides use `extraction_method = "workspace_edit"`.
 
@@ -1092,7 +1092,8 @@ Pure logic, called by the orchestrator. The orchestrator persists variants and r
 | `trace` | `list[TraceEntry]` | |
 | `dossier` | `Dossier` | Required: every run builds and validates one (C-02, resolved by D5, 2026-11-01) |
 | `dossier_version` | `str` | SHA-256 (§10) |
-| `changed_outputs` | `list[JsonPointer]` | Relative to the variant's previous run; RFC 6901 pointers into the run's outputs (P-07). |
+| `changed_outputs` | `list[JsonPointer]` | Relative to the variant's previous run; RFC 6901 pointers into the run's outputs (P-07). **Semantics (owner decision 2026-11-01, AC-29):** the catalogued positions whose value differs, compared on value, null meaning, and unit (a rule result on `passed`); provenance-only differences are not changes; rank positions are "the ranking"; `"/dossier_version"` is listed when the dossier changed. `app/workspace/changes.py`. |
+| `source` | `Source` | Propagated over the run's outputs (baseline impact, candidates, compliance results); checked on the record |
 | `created_by` | `Id` | |
 | `created_at` | `UtcTimestamp` | |
 | `replay_of` | `Id \| None` | **Should** |
@@ -1145,11 +1146,13 @@ Pure logic, called by the orchestrator. The orchestrator persists variants and r
 | Assumption without rationale | `ASSUMPTION_RATIONALE_REQUIRED` (422) | FR-WS-03, FR-SEN-10 |
 | Type, range, or unit error | `FIELD_INVALID` (422) | FR-WS-05 |
 | Edit to the decision variant after `APPROVED` | `VARIANT_LOCKED` (409) | FR-WS-15, EC-WS-11 |
-| Edit to the baseline variant | Rejected. The code and status are **P-33** (the spec says only that the baseline is immutable). | Spec §7.5 |
+| Edit to the baseline variant | `VARIANT_LOCKED` (409) (P-33, resolved 2026-11-01) | Spec §7.5 |
+| Edit that leaves the current plan's own route profile deselected or excluded | `FIELD_INVALID` (422) naming the conflict (owner decision 2026-11-01) | EC-WS-13 by analogy |
+| A list member without its fields; a candidate option whose ID repeats another candidate's | `FIELD_INVALID`; `CANDIDATE_ID_CONFLICT` (422) | FR-WS-05, CID-1 |
 | Origin or destination change that leaves the current plan's profile not serving the pair, with no replacement | `FIELD_INVALID` (422) naming the conflict | EC-WS-13 |
 | Edit whose resulting dossier fails validation | `DOSSIER_INVALID` †; variant rolled back | FR-WS-14 |
 
-On any error, the variant and its current run are unchanged (FR-WS-05).
+On any error, the variant and its current run are unchanged (FR-WS-05). An analyzer that cannot map the inputs (`RunInputsInvalid`, `TransportRunError`) is reported as `FIELD_INVALID`. Implemented in `app/workspace/edits.py` (M8): `resolve_effective_inputs` also re-derives a derived input whose operand an override changed (FR-SEN-11), as the interpreter does. The control catalog is `app/analyzers/transport_disruption/controls.py` (spec §10.9; enabled per scenario and, for capacity and weather, per element). **Open:** `Workspace`, `Variant`, and `ComparisonView` carry no `source` yet (§1.6 lists them; they have no data lineage, and the owner has not classified them as workflow-only records); `Dossier` likewise.
 
 ### 8.6 `ComparisonView` (FR-WS-07)
 
@@ -1591,9 +1594,9 @@ All codes are † (Recommended names). Statuses follow architecture §9.4.
 | P-28 | Rule-pack config file | Structure | JSON with pack ID, version, thresholds, rule list |
 | P-29 | Rule reason codes | Vocabulary beyond `insufficient_data` | Small enum per rule plus free text |
 | P-30 | Applicable rules | Definition | All nine always apply for `gdp_cold_chain` |
-| P-31 | Workspace ID | Same as scenario ID? | Same (architecture ADR-11) |
-| P-32 | Edit addressing | Input names or control IDs | Input names |
-| P-33 | Baseline edit | Error and status | `VARIANT_LOCKED`, 409 |
+| P-31 | Workspace ID | Same as scenario ID? | **Resolved** (owner, 2026-11-01): equal to the scenario ID |
+| P-32 | Edit addressing | Input names or control IDs | **Resolved** (owner, 2026-11-01): input names, checked against the enabled controls' `sets` |
+| P-33 | Baseline edit | Error and status | **Resolved** (owner, 2026-11-01): `VARIANT_LOCKED`, 409 |
 | P-34 | Web source | How to identify one for `retrieved_at` | Locator is an `http(s)` URL |
 | P-35 | Excerpt length | Limit | Character limit set in config |
 | P-36 | Verification storage | Without mutating records | Separate verification events (architecture ADR-31) |

@@ -8,7 +8,7 @@ strings are rejected rather than coerced.
 import re
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Annotated, NewType, TypeAlias
+from typing import Annotated, Any, NewType, TypeAlias, TypeVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, Strict
 
@@ -303,3 +303,11 @@ def _check_utc_timestamp(value: str) -> str:
 
 # ISO 8601 UTC string, injected by the orchestrator; never read by pure components.
 UtcTimestamp = Annotated[str, AfterValidator(_check_utc_timestamp)]
+
+
+M = TypeVar("M", bound=ContractModel)
+
+
+def changed(model: M, **changes: Any) -> M:
+    """A validated copy of a contract model with some fields changed (never an unvalidated `model_copy`)."""
+    return type(model)(**{**{name: getattr(model, name) for name in type(model).model_fields}, **changes})

@@ -25,10 +25,7 @@ Results are private structures until C-10 is decided (see app.models.scenario).
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date
 from typing import Any, Literal
-
-from pydantic import TypeAdapter, ValidationError
 
 from app.interpreter.derivations import _apply_derivations
 from app.interpreter.keywords import _KeywordTable, _suggest_types
@@ -38,14 +35,14 @@ from app.models.common import (
     Basis,
     Confirmation,
     ExtractionMethod,
-    ModeClass,
     ScenarioSubtype,
     ScenarioType,
     TypeStatus,
 )
 from app.models.errors import ContractError
-from app.models.provenance import IntegerJsonValue
 from app.models.routing import AnalyzerSchemaRef, CoverageAssessment, InputSchemaField
+from app.models.routing import is_json as _is_json  # shared value checks (with the workspace)
+from app.models.routing import value_problem as _value_problem
 from app.models.scenario import _Fact, _Question, _Scenario
 
 SCENARIO_INPUT_EMPTY = "SCENARIO_INPUT_EMPTY"
@@ -60,7 +57,6 @@ INPUT_KEYS = frozenset({
 })
 DATASET_REF_KEYS = frozenset({"product_id", "current_node", "destination_node", "current_route_profile_id"})  # P-12
 FACT_KEYS = frozenset({"value", "unit", "evidence_ids"})
-_JSON = TypeAdapter(IntegerJsonValue)
 
 
 @dataclass(frozen=True)
@@ -88,56 +84,6 @@ class _InterpretResult:
 
 def _error(field: str | None, message: str, code: str = FIELD_INVALID) -> ContractError:
     return ContractError(code=code, field=field, message=message)
-
-
-def _is_int(value: object, minimum: int | None = None) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and (minimum is None or value >= minimum)
-
-
-def _is_json(value: object) -> bool:
-    try:
-        _JSON.validate_python(value)
-    except ValidationError:
-        return False
-    return True
-
-
-def _value_problem(field: InputSchemaField, value: object) -> str | None:
-    """Type check against the schema (P-16 vocabulary); None when the value is valid."""
-    if value == "unknown" and field.allows_unknown:
-        return None  # an accepted answer, kept as a fact so a result can cite it (D3)
-    kind = field.type
-    if kind == "string":
-        ok = isinstance(value, str) and bool(value.strip())
-    elif kind == "day":
-        ok = _is_int(value, 1)
-    elif kind == "integer":
-        ok = _is_int(value)
-    elif kind == "inventory_units":
-        ok = _is_int(value, 0)
-    elif kind == "receipts":
-        ok = isinstance(value, list) and all(
-            isinstance(r, Mapping) and set(r) == {"day", "quantity"} and _is_int(r["day"], 1) and _is_int(r["quantity"], 0)
-            for r in value
-        )
-    elif kind == "packaging_profile":
-        keys = {"units_per_pallet", "gross_kg_per_pallet", "pallets_per_container"}
-        ok = isinstance(value, Mapping) and set(value) == keys and all(_is_int(value[k], 1) for k in keys)
-    elif kind == "mode_selection":
-        ok = (isinstance(value, list) and bool(value) and len(set(map(str, value))) == len(value)
-              and all(isinstance(v, str) and v in ModeClass.__members__.values() for v in value))
-    elif kind == "currency":
-        ok = isinstance(value, str) and re.fullmatch(r"[A-Z]{3}", value) is not None
-    elif kind == "date":
-        try:
-            ok = isinstance(value, str) and date.fromisoformat(value).isoformat() == value
-        except ValueError:
-            ok = False
-    elif kind == "json":
-        ok = _is_json(value)
-    else:
-        raise ValueError(f"schema field {field.name} has unknown type {kind!r}")
-    return None if ok else f"{field.name} must be {kind}"
 
 
 def _schema_fields(schemas: Sequence[AnalyzerSchemaRef], name: str) -> list[InputSchemaField]:

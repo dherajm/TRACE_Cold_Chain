@@ -214,7 +214,7 @@ def test_ec_sen_14_unstated_scheduled_receipts_are_asked_for() -> None:
 
 
 ROUTE_PLAN = {**fact("current_node", "N-1"), **fact("destination_node", "N-2"), **fact("ready_day", 1, "day"),
-              **fact("current_route_profile_id", "R-1")}
+              **fact("current_route_profile_id", "R-1"), **fact("temperature_excursions", [])}
 
 
 @pytest.mark.parametrize(("quantity", "packaging"), [
@@ -235,7 +235,7 @@ def test_partial_route_plan_leaves_the_group_missing() -> None:
     assert [(m.input_name, m.reason) for m in s.missing_inputs] == [("current_plan_arrival", "missing")]
     (q,) = s.clarification_questions
     assert q.target == "required_group"
-    assert q.prompt.endswith("new_arrival_day or original_arrival_day + delay_days or current_node, destination_node, ready_day, current_route_profile_id, shipment_quantity, packaging_profile.")
+    assert q.prompt.endswith("new_arrival_day or original_arrival_day + delay_days or current_node, destination_node, ready_day, current_route_profile_id, shipment_quantity, packaging_profile, temperature_excursions.")
 
 
 # --- Derivations and conflicts (FR-SEN-11, FR-SEN-13, EC-SEN-07, EC-SEN-13) --------------------------------

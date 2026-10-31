@@ -9,16 +9,24 @@ Spec defaults with no fact behind them are `config` inputs of this analyzer
 (`transport_disruption-v1`), basis `assumption` (model convention), which are
 never propagated as a source (C-10: configuration excluded):
 - `mode_selection`: all modes that have profiles (spec §10.4);
-- excluded profiles: none (no scenario input names any);
+- `excluded_profile_ids`: none;
 - with a route plan and no `candidate_options`: no supply options (D4); without
   a route plan the list must be declared, because "no candidates" cites it;
 - expected ambient without a season and without an override: unknown, so
   GDP-TEMP-04 reports insufficient data.
 
-Declared temperature excursions have no default: GDP-TEMP-02 reads only them
-and a threshold (configuration), so "none declared" must be a fact a result
-can cite, an empty list included, like the supply-option list (D4); without it
-compliance fails closed (D-E2). Open for the owner.
+Declared temperature excursions have no default: with a route plan they are a
+required input, an empty list included (owner decision 2026-11-01), because
+GDP-TEMP-02 reads nothing else and "none declared" must be citable.
+
+Workspace inputs (owner decision 2026-11-01): `excluded_profile_ids` (a list of
+profile IDs), `rate_overrides` (members `{profile_id, leg_index, code, rate}`;
+`leg_index` is 1-based (P-19), and `{profile_id, leg_index: null, code:
+"change_fee", rate}` overrides the change fee), and `quotes` (members
+`{quote_id, profile_id, validity: {valid_from_day, valid_until_day} | "unknown",
+total_amount: {amount_minor, currency}, quoted_transit_hours?}`). A quote is a
+`quote` record (its own reference kind) with the fact's basis and source; an
+overridden rate is read from the override fact's member.
 
 D3: a route plan's shipment quantity and packaging come from their facts
 ("unknown" included), else from the affected shipment's dataset record.
@@ -29,7 +37,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from app.analyzers.transport_disruption.schema import ANALYZER_VERSION
-from app.models.common import AssumptionKind, Basis, ExtractionMethod, ModeClass, Source
+from app.models.common import AssumptionKind, Basis, ExtractionMethod, ModeClass, Source, changed
 from app.models.compliance import ComplianceRequest, RulePackConfig
 from app.models.facts import Fact
 from app.models.inventory import ClockReceipt
@@ -160,10 +168,11 @@ def transport_request(inputs: EffectiveInputs, data: ReferenceData) -> TtceReque
         "ready_day": fact_input(ready).model_dump(mode="json"),
         "current_node": fact_input(current).model_dump(mode="json"),
         "destination_node": fact_input(destination).model_dump(mode="json"),
-        "route_profiles": [p.model_dump(mode="json") for p in profiles],
+        "route_profiles": [_with_overrides(p.model_dump(mode="json"), inputs) for p in profiles],
         "current_plan_profile_id": fact_input(plan).model_dump(mode="json"),
         "mode_selection": mode_selection.model_dump(mode="json"),
-        "excluded_profile_ids": default_input("excluded_profile_ids", []).model_dump(mode="json"),
+        "excluded_profile_ids": (fact_input(excluded) if (excluded := inputs.get("excluded_profile_ids")) is not None
+                                 else default_input("excluded_profile_ids", [])).model_dump(mode="json"),
         "nodes": [n.model_dump(mode="json") for n in data.nodes],
         "segments": [s.model_dump(mode="json") for s in data.segments],
         "disruptions": [_json(event(disruptions_fact, i, d, ("start_day", "duration_days", "capacity_pct")))  # type: ignore[arg-type]
@@ -171,11 +180,54 @@ def transport_request(inputs: EffectiveInputs, data: ReferenceData) -> TtceReque
         "weather_conditions": [_json(event(weather_fact, i, w, ("start_day", "duration_days")))  # type: ignore[arg-type]
                                for i, w in enumerate(weather)],
         "shipment": {name: value.model_dump(mode="json") for name, value in shipment_values.items()},
-        "quotes": [],
+        "quotes": _quotes(inputs),
         "analysis_start_date": None if analysis is None else analysis.value,
     }
     with _invalid("the route plan (disruptions, weather_conditions, shipment, or mode_selection)"):
         return TtceRequest.model_validate(payload)
+
+
+def _with_overrides(profile: dict[str, Any], inputs: EffectiveInputs) -> dict[str, Any]:
+    """The profile's rates and change fee, with each user override read from its fact member (FR-WS-03)."""
+    fact, rows = _list(inputs, "rate_overrides")
+    _members(fact, rows, ("profile_id", "leg_index", "code", "rate"))
+    for i, row in enumerate(rows):
+        if row["profile_id"] != profile["profile_id"]:
+            continue
+        value = fact_input(fact, f"/{i}/rate", row["rate"]).model_dump(mode="json")  # type: ignore[arg-type]
+        if row["leg_index"] is None and row["code"] == "change_fee":
+            profile["change_fee"] = value
+            continue
+        legs = profile["legs"]
+        if not isinstance(row["leg_index"], int) or not 1 <= row["leg_index"] <= len(legs):
+            raise RunInputsInvalid(f"rate_overrides/{i}: {profile['profile_id']} has no leg {row['leg_index']}")
+        items = [item for item in legs[row["leg_index"] - 1]["cost_items"] if item["code"] == row["code"]]
+        if not items:
+            raise RunInputsInvalid(f"rate_overrides/{i}: leg {row['leg_index']} of {profile['profile_id']} has no {row['code']}")
+        items[0]["rate"] = value
+    return profile
+
+
+def _quotes(inputs: EffectiveInputs) -> list[dict[str, Any]]:
+    fact, rows = _list(inputs, "quotes")
+    _members(fact, rows, ("quote_id", "profile_id", "validity", "total_amount"))
+    quotes = []
+    for row in rows:
+        assert fact is not None
+        qid = row["quote_id"]
+
+        def value(name: str, raw: Any) -> dict[str, Any]:
+            return {"value": raw, "basis": fact.basis.value, "source": fact.source.value,  # type: ignore[union-attr]
+                    "ref": {"kind": "quote", "id": qid, "path": f"/{name}"}, "supporting_inputs": [],
+                    "assumption_kind": fact.assumption_kind, "rationale": fact.rationale,  # type: ignore[union-attr]
+                    "evidence_ids": list(fact.evidence_ids)}  # type: ignore[union-attr]
+
+        transit = row.get("quoted_transit_hours")
+        quotes.append({"ref": {"kind": "quote", "id": qid, "path": None}, "basis": fact.basis.value,
+                       "source": fact.source.value, "quote_id": qid, "profile_id": row["profile_id"],
+                       "validity": value("validity", row["validity"]), "total_amount": value("total_amount", row["total_amount"]),
+                       "quoted_transit_hours": None if transit is None else value("quoted_transit_hours", transit)})
+    return quotes
 
 
 def _json(data: dict[str, Any]) -> dict[str, Any]:
@@ -313,4 +365,4 @@ def rule_pack_selection(rule_pack: RulePackConfig) -> list[RulePackSelection]:
 
 def with_dataset(versions: VersionSet, data: ReferenceData) -> VersionSet:
     """The run's versions record the dataset it read."""
-    return versions.model_copy(update={"dataset_version": data.dataset_version})
+    return changed(versions, dataset_version=data.dataset_version)

@@ -71,10 +71,15 @@ INPUT_SCHEMA: tuple[InputSchemaField, ...] = (
     _field("mode_selection", "mode_selection"),
     _field("disruptions", "json", allows_unknown=True),
     _field("weather_conditions", "json"),
-    _field("temperature_excursions", "json"),
+    # Required with a route plan, an empty list included (owner decision 2026-11-01): "none" must be citable.
+    _field("temperature_excursions", "json", group=ROUTE_PLAN),
     _field("season", "string"),
     _field("ambient_overrides", "json"),
-    _field("candidate_options", "json"),  # spec §10.4; the declared supply options, an empty list included (D1, D4)
+    _field("candidate_options", "json"),
+    # Workspace inputs for the catalog's route-selection, rate, and quote controls (owner decision 2026-11-01).
+    _field("excluded_profile_ids", "json"),
+    _field("rate_overrides", "json"),
+    _field("quotes", "json"),  # spec §10.4; the declared supply options, an empty list included (D1, D4)
     _field("cost_currency", "currency"),
     _field("analysis_start_date", "date"),
 )

@@ -27,7 +27,7 @@ You are continuing work on **TRACE**, an SAP Hackfest supply-chain disruption si
 - Python 3.11 with Pydantic v2. From the repository root:
   - `python3.11 -m venv .venv`
   - `.venv/bin/pip install -r backend/requirements.txt -r backend/requirements-dev.txt`
-- Tests, from `backend/`: `../.venv/bin/pytest -W error -q -p no:cacheprovider`. Expected at handoff: **2,722 passed**.
+- Tests, from `backend/`: `../.venv/bin/pytest -W error -q -p no:cacheprovider`. Expected at handoff: **2,806 passed**.
 - Focused suites: `tests/unit/dossier`, `tests/unit/traces`, `tests/unit/compliance`, `tests/unit/interpreter`, `tests/analyzers`, `tests/regression`, `tests/architecture`, `tests/contract`.
 - `graphify-out/` is not committed (it is a local cache). Rebuild it with `graphify update .` if graphify is installed; the CLAUDE.md graphify rules apply once it exists.
 
@@ -80,12 +80,17 @@ Everything below is committed on this branch.
 - D-E2 stays open in general (fail closed); only its two M7 exceptions are resolved.
 - 8E needs an owner decision on `changed_outputs` semantics (AC-29).
 
-**M8 batch 8B (built 2026-11-01, branch `claude/trace-m8-workspace`):** simulated dataset `app/data/simulated/sim-network-v1/` (ADR-10), `SimulatedDataAdapter`, `ReferenceData` and `DataRequest` (P-18), `EffectiveInputs`, analyzer `required_data`, `inputs.py`, and `run(inputs, data)`; D3 in the schema and intake. See contracts §3.4.
+**M8 (complete 2026-11-01, branch `claude/trace-m8-workspace`), except the Should items (replay FR-WS-08, comparison appendix FR-WS-16), deferred:**
 
-**New open item (spec gap, found in the 8B review):** when the current plan's own route profile is excluded (for example its mode is deselected), its arrival is never estimated and the baseline has no Day A; the spec does not define this. The run now refuses it clearly (`TransportRunError`) instead of failing inside the Planner. This was already reachable on the M7 path.
+- 8B: simulated dataset `sim-network-v1`, `SimulatedDataAdapter`, `ReferenceData`, `DataRequest` (P-18), `EffectiveInputs`, analyzer `required_data`, `inputs.py`, `run(inputs, data)`.
+- 8C: `Workspace` (ID = scenario ID, P-31), `Variant`, `create_workspace`, `create_variant` (≤ 10), `reset_variant`, `set_decision_variant` (`app/workspace/variants.py`).
+- 8D: control catalog (`analyzers/transport_disruption/controls.py`), `validate_edits` with every contracts §8.5 rule (P-32, P-33), `resolve_effective_inputs` (re-derives edited derivations).
+- 8E: `compute_changed_outputs` (AC-29 semantics), `compare` (`ComparisonView`).
+- Run record: `Run` (with `source`), `make_run` (`app/workspace/runs.py`).
+- Tests: `tests/regression/test_workspace.py` (AC-29, AC-31, AC-32, AC-35 to AC-39, AC-41, AC-42, EC-WS-01 to EC-WS-13 except EC-WS-05) through `tests/regression/workspace_session.py`, which plays the orchestrator.
 
-**New open item:** declared temperature excursions need a citable "none declared" (an explicit empty list, like D4); a route-plan run without them fails closed.
+**Open items for the owner:** `Workspace`, `Variant`, `ComparisonView` (and `Dossier`) carry no `source` yet; the M7 open items above (adapter supply-option citation; AC-43 reading; `inventory_units_per_day`; D-E2 in general).
 
-## Your next task: M8 batch 8C
+## Your next task: M9 Decision Orchestrator, approval, and audit
 
-Present the 8C plan (TD §16 M8 table) and ask for P-31 (workspace ID) and P-33 (baseline edit error) before building.
+Present the M9 plan (TD §16; contracts §11) with recommended answers to its owner decisions (ADR-05/06/07, ADR-22 / P-41, ADR-31 / P-36, ADR-32, P-44, ADR-23), and build only after the owner approves.

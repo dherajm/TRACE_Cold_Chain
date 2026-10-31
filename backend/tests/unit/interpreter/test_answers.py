@@ -116,7 +116,7 @@ def test_group_answer_with_one_complete_option() -> None:
     route_plan = {"current_node": {"value": "N-1"}, "destination_node": {"value": "N-2"},
                   "ready_day": {"value": 1, "unit": "day"}, "current_route_profile_id": {"value": "R-1"},
                   "shipment_quantity": {"value": "unknown", "unit": "inventory_units"},  # D3: unknown is an answer
-                  "packaging_profile": {"value": "unknown"}}
+                  "packaging_profile": {"value": "unknown"}, "temperature_excursions": {"value": []}}
     updated = scenario_of(answer(s, (_Answer(qid, "value", route_plan),)))
     assert updated.missing_inputs == ()
     assert [f.value for f in usable(updated, "shipment_quantity")] == ["unknown"]  # a fact the cost can cite

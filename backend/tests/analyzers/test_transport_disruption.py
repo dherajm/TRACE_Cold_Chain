@@ -33,6 +33,7 @@ def test_schema_follows_spec_10_4() -> None:
         "current_route_profile_id": "current_plan_arrival/route_plan",
         "shipment_quantity": "current_plan_arrival/route_plan",  # D3 (2026-11-01)
         "packaging_profile": "current_plan_arrival/route_plan",
+        "temperature_excursions": "current_plan_arrival/route_plan",  # owner decision 2026-11-01
     }
     assert {name for name, f in fields.items() if f.allows_unknown} == {"disruptions", "shipment_quantity", "packaging_profile"}
     assert fields["new_arrival_day"].derivation == "original_arrival_day + delay_days"
