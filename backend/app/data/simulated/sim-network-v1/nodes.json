@@ -1,0 +1,71 @@
+[
+  {
+    "node_id": "ORIGIN",
+    "gdp_authorized": true
+  },
+  {
+    "node_id": "DEST",
+    "gdp_authorized": true
+  },
+  {
+    "node_id": "AIRPORT-O",
+    "gdp_authorized": true,
+    "weather_delay_table": [
+      {
+        "mode": "air",
+        "condition_code": "severe_storm",
+        "added_hours": 48
+      }
+    ]
+  },
+  {
+    "node_id": "AIRPORT-D",
+    "gdp_authorized": true
+  },
+  {
+    "node_id": "PORT-O",
+    "gdp_authorized": true
+  },
+  {
+    "node_id": "PORT-D",
+    "gdp_authorized": true,
+    "capacity_delay_table": [
+      {
+        "min_pct": 100,
+        "added_hours": 0
+      },
+      {
+        "min_pct": 75,
+        "added_hours": 24
+      },
+      {
+        "min_pct": 50,
+        "added_hours": 72
+      },
+      {
+        "min_pct": 25,
+        "added_hours": 168
+      },
+      {
+        "min_pct": 0,
+        "added_hours": "not_estimable"
+      }
+    ]
+  },
+  {
+    "node_id": "RAIL-O",
+    "gdp_authorized": true
+  },
+  {
+    "node_id": "RAIL-D",
+    "gdp_authorized": true
+  },
+  {
+    "node_id": "HUB-PORT",
+    "gdp_authorized": true
+  },
+  {
+    "node_id": "HUB-AIRPORT",
+    "gdp_authorized": true
+  }
+]

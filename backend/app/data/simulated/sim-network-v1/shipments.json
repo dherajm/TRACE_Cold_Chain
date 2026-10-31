@@ -1,0 +1,15 @@
+[
+  {
+    "shipment_id": "SHIP-TF1",
+    "quantity": 5000,
+    "packaging_profile": {
+      "units_per_pallet": 500,
+      "gross_kg_per_pallet": 250,
+      "pallets_per_container": 20
+    },
+    "current_node": "ORIGIN",
+    "ready_day": 1,
+    "released": true,
+    "batch_traceable": true
+  }
+]

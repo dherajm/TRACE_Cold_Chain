@@ -41,15 +41,28 @@ from app.engines.stockout.boundary import (
 )
 from app.engines.stockout.trace import clock_trace_drafts
 from app.engines.ttce.boundary import run_ttce_request, ttce_input_sources, ttce_result
+from app.analyzers.transport_disruption.inputs import (
+    RunInputsInvalid,
+    direct_arrival,
+    fact_input,
+    rule_pack_selection,
+    scheduled_receipts,
+    supply_options,
+    transport_request,
+    with_dataset,
+)
 from app.engines.ttce.trace import ttce_trace_drafts
 from app.models.common import Basis, ContractModel, Source
 from app.models.inventory import ClockReceipt, ClockRequest, InventoryImpact, UnknownInventoryImpact
-from app.models.output_layout import baseline_impact
+from app.models.compliance import RulePackConfig
+from app.models.output_layout import baseline_impact, derived_input
+from app.models.reference import ReferenceData
+from app.models.workspace import EffectiveInputs
 from app.models.provenance import InputRef, InputValue, SupportingInput, TracedValue
 from app.models.recovery import PlannerRequest
 from app.models.run_outputs import NO_ROUTE_PLAN_NOTE, AnalyzerRunOutput, RulePackSelection
 from app.models.supply import SupplyOption
-from app.models.traces import TraceDraft, TraceEntry, echo_from, trace_id_for
+from app.models.traces import TraceDraft, TraceEntry, echo_from, trace_id_for, traced_from_entry
 from app.models.transport import TransportEstimate, TtceResult
 from app.models.ttce_request import TtceRequest
 from app.models.versions import VersionSet
@@ -131,6 +144,10 @@ def run_transport(inputs: TransportRunInputs, *, prior: Sequence[TraceDraft], pr
                                 "in clarification, never here (FR-SEN-11, EC-SEN-15)")
     if current is None and inputs.direct_arrival is None:
         raise TransportRunError("the current plan's arrival has no source: no current route profile and no direct arrival")
+    if current is not None and current.arrival_day.trace_id is None:
+        raise TransportRunError(
+            f"the current plan {current.profile_id} is excluded ({current.status_reason}), so its arrival is never "
+            "estimated and the baseline has no Day A; the spec does not define this case (owner decision needed)")
     arrival = current.arrival_day if current is not None else _arrival_value(inputs.direct_arrival)  # type: ignore[arg-type]
 
     planner_request = PlannerRequest(
@@ -167,6 +184,38 @@ def run_transport(inputs: TransportRunInputs, *, prior: Sequence[TraceDraft], pr
         baseline_arrival=arrival, baseline_impact=impact, recovery=recovery,
         rule_pack_selection=inputs.rule_pack_selection, versions=inputs.versions)
     return TransportRun(output, tuple(drafts), {k: v for k, v in sources.items() if k not in prior_sources})
+
+
+def run(inputs: EffectiveInputs, data: ReferenceData, *, prior: Sequence[TraceDraft], prior_sources: Sources,
+        build: TraceBuild, rule_pack: RulePackConfig, versions: VersionSet) -> tuple[TransportRun, TransportRunInputs]:
+    """Contracts §3.4 `run(inputs, data)` (M8 batch 8B): map the effective inputs and reference data, then run.
+
+    `prior` are the caller's SEN-DER-01 drafts (a derived arrival is read through them); `build` and the
+    registry stay with the caller, as for `run_transport`. Returns the run and the inputs it was given.
+    """
+    entries = build(prior, prior_sources) if prior else {}
+    pointer = derived_input("new_arrival_day")
+    arrival_fact, entry = inputs.get("new_arrival_day"), entries.get(pointer)
+    derived = {}
+    if arrival_fact is not None and entry is not None and entry.intermediate_values.get("fact_id") == arrival_fact.fact_id:
+        derived["new_arrival_day"] = traced_from_entry(entry, arrival_fact.value, unit="day", basis=Basis.DERIVED)
+    transport = transport_request(inputs, data)
+    listed, options = supply_options(inputs, route_plan=transport is not None)
+    resolved = TransportRunInputs(
+        transport=transport, direct_arrival=direct_arrival(inputs, derived, pointer),
+        opening_inventory=fact_input(_required(inputs, "opening_inventory")),
+        daily_demand=fact_input(_required(inputs, "daily_demand")),
+        safety_stock=fact_input(_required(inputs, "safety_stock")), scheduled_receipts=scheduled_receipts(inputs),
+        supply_option_list=listed, supply_options=options, rule_pack_selection=rule_pack_selection(rule_pack),
+        versions=with_dataset(versions, data))
+    return run_transport(resolved, prior=prior, prior_sources=prior_sources, build=build), resolved
+
+
+def _required(inputs: EffectiveInputs, name: str) -> Any:
+    fact = inputs.get(name)
+    if fact is None:
+        raise RunInputsInvalid(f"{name} is required (spec §10.4)")
+    return fact
 
 
 def _arrival_read(current: TransportEstimate | None, direct: "InputValue[Any] | None", layout: Layout) -> "InputValue[Any]":

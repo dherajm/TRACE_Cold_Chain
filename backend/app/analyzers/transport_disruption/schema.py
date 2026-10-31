@@ -9,6 +9,10 @@ their structure is checked when the analyzer builds its run inputs (M8).
 (e.g. `hazmat`) must reach routing and give coverage unavailable (EC-RTE-07)
 rather than a 422 at intake.
 
+`shipment_quantity` and `packaging_profile` belong to the route-plan option
+(D3): a route plan needs them, and "unknown" is a value they accept, so an
+unknown cost cites the fact that says so (TC-01).
+
 `cost_currency` is required when a user-entered cost exists (spec §10.4);
 that conditional check needs the quotes and options, so it is enforced with
 the run inputs (M8).
@@ -61,14 +65,16 @@ INPUT_SCHEMA: tuple[InputSchemaField, ...] = (
     _field("daily_demand", "inventory_units", "inventory_units_per_day", required=True),
     _field("safety_stock", "inventory_units", "inventory_units", required=True),
     _field("scheduled_receipts", "receipts", "inventory_units", required=True),  # may be an explicit empty list
-    _field("shipment_quantity", "inventory_units", "inventory_units"),
-    _field("packaging_profile", "packaging_profile"),
+    # D3 (owner decision 2026-11-01): required with a route plan; "unknown" is an accepted, citable answer.
+    _field("shipment_quantity", "inventory_units", "inventory_units", group=ROUTE_PLAN, allows_unknown=True),
+    _field("packaging_profile", "packaging_profile", group=ROUTE_PLAN, allows_unknown=True),
     _field("mode_selection", "mode_selection"),
     _field("disruptions", "json", allows_unknown=True),
     _field("weather_conditions", "json"),
     _field("temperature_excursions", "json"),
     _field("season", "string"),
     _field("ambient_overrides", "json"),
+    _field("candidate_options", "json"),  # spec §10.4; the declared supply options, an empty list included (D1, D4)
     _field("cost_currency", "currency"),
     _field("analysis_start_date", "date"),
 )

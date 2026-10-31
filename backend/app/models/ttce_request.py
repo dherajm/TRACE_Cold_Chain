@@ -14,6 +14,7 @@ a cost rate, a change fee, the shipment quantity or packaging, and a quote's
 validity.
 """
 
+import re
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, Strict, model_validator
@@ -47,7 +48,12 @@ def _known(name: str, value: "InputValue[Any] | None") -> None:
 
 
 class _Record(ContractModel):
-    """A record whose plain fields are referenced through its own `ref`."""
+    """A record whose plain fields are referenced through its own `ref`.
+
+    The ref names the whole record, or, for a member of a list-valued fact (such
+    as one of the scenario's `disruptions`), that member by its index ("/0"):
+    the member's fields are then read under that path (M8 batch 8B).
+    """
 
     ref: InputRef
     basis: Basis
@@ -56,8 +62,10 @@ class _Record(ContractModel):
     @model_validator(mode="after")
     def _whole_record(self) -> Self:
         reject_workflow_source(self.source)
-        if self.ref.path is not None or self.ref.kind == "run_output":
-            raise ValueError("a record's ref names the whole record (path null), never a run output")
+        if self.ref.kind == "run_output":
+            raise ValueError("a record's ref names a record, never a run output")
+        if self.ref.path is not None and not (self.ref.kind == "fact" and re.fullmatch(r"/(0|[1-9][0-9]*)", self.ref.path)):
+            raise ValueError("a record's ref names the whole record (path null), or one member of a list fact (\"/<index>\")")
         return self
 
 

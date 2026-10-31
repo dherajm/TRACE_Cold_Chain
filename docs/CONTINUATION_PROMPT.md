@@ -27,7 +27,7 @@ You are continuing work on **TRACE**, an SAP Hackfest supply-chain disruption si
 - Python 3.11 with Pydantic v2. From the repository root:
   - `python3.11 -m venv .venv`
   - `.venv/bin/pip install -r backend/requirements.txt -r backend/requirements-dev.txt`
-- Tests, from `backend/`: `../.venv/bin/pytest -W error -q -p no:cacheprovider`. Expected at handoff: **2,639 passed**.
+- Tests, from `backend/`: `../.venv/bin/pytest -W error -q -p no:cacheprovider`. Expected at handoff: **2,722 passed**.
 - Focused suites: `tests/unit/dossier`, `tests/unit/traces`, `tests/unit/compliance`, `tests/unit/interpreter`, `tests/analyzers`, `tests/regression`, `tests/architecture`, `tests/contract`.
 - `graphify-out/` is not committed (it is a local cache). Rebuild it with `graphify update .` if graphify is installed; the CLAUDE.md graphify rules apply once it exists.
 
@@ -80,6 +80,12 @@ Everything below is committed on this branch.
 - D-E2 stays open in general (fail closed); only its two M7 exceptions are resolved.
 - 8E needs an owner decision on `changed_outputs` semantics (AC-29).
 
-## Your next task: M8 batch 8B
+**M8 batch 8B (built 2026-11-01, branch `claude/trace-m8-workspace`):** simulated dataset `app/data/simulated/sim-network-v1/` (ADR-10), `SimulatedDataAdapter`, `ReferenceData` and `DataRequest` (P-18), `EffectiveInputs`, analyzer `required_data`, `inputs.py`, and `run(inputs, data)`; D3 in the schema and intake. See contracts §3.4.
 
-Present the 8B plan (TD §16 M8 table) with recommended answers to its decisions, and build only after the owner approves. 8B must also enforce D3 in the analyzer schema and clarification loop (shipment inputs required with a route plan, "unknown" accepted and recorded as a citable fact). 8C needs P-31 and P-33.
+**New open item (spec gap, found in the 8B review):** when the current plan's own route profile is excluded (for example its mode is deselected), its arrival is never estimated and the baseline has no Day A; the spec does not define this. The run now refuses it clearly (`TransportRunError`) instead of failing inside the Planner. This was already reachable on the M7 path.
+
+**New open item:** declared temperature excursions need a citable "none declared" (an explicit empty list, like D4); a route-plan run without them fails closed.
+
+## Your next task: M8 batch 8C
+
+Present the 8C plan (TD §16 M8 table) and ask for P-31 (workspace ID) and P-33 (baseline edit error) before building.

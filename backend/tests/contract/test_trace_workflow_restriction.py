@@ -152,6 +152,20 @@ def _supply_examples() -> dict[str, dict[str, Any]]:
 EXAMPLES.update(_supply_examples())
 
 
+def _dataset_examples() -> dict[str, dict[str, Any]]:
+    """Real dataset records, as the Simulated Data Adapter builds them (M8 batch 8B)."""
+    from app.models.reference import DataRequest
+    from tests.regression.dataset_pipeline import adapter
+
+    data = adapter().load([DataRequest(entity_type="climate_profile", ids=None),
+                           DataRequest(entity_type="shipment", ids=["SHIP-TF1"])])
+    return {"ClimateProfile": data.climate_profiles[0].model_dump(mode="json"),
+            "ShipmentRecord": data.shipments[0].model_dump(mode="json")}
+
+
+EXAMPLES.update(_dataset_examples())
+
+
 def _source_bearing_models() -> dict[str, type[BaseModel]]:
     found = {}
     for info in pkgutil.iter_modules(app.models.__path__, "app.models."):

@@ -115,7 +115,8 @@ def _echo(option: SupplyOption, name: str, unit: str | None) -> "TracedValue[Any
     """A field of a supply option's record, echoed (D1, T-3)."""
     value = getattr(option, name)
     raw = value if isinstance(value, (int, str)) else value.model_dump(mode="json")
-    return echo_from(InputRef(kind=option.ref.kind, id=option.ref.id, path="/" + name), value=raw, unit=unit,
+    return echo_from(InputRef(kind=option.ref.kind, id=option.ref.id, path=(option.ref.path or "") + "/" + name),
+                     value=raw, unit=unit,
                      basis=option.basis, source=option.source,
                      unknown_reason=f"{option.option_id}: the option's {name} is unknown" if raw == "unknown" else None)
 

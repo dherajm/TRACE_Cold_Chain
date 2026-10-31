@@ -1,0 +1,18 @@
+[
+  {
+    "carrier_id": "CAR-ROAD",
+    "qualified": true
+  },
+  {
+    "carrier_id": "CAR-AIR",
+    "qualified": true
+  },
+  {
+    "carrier_id": "CAR-OCEAN",
+    "qualified": true
+  },
+  {
+    "carrier_id": "CAR-RAIL",
+    "qualified": true
+  }
+]

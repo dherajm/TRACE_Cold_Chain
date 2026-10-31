@@ -152,7 +152,7 @@ class Inputs:
         return self
 
     def field(self, record: Any, *tokens: str | int) -> "Inputs":
-        path = json_pointer(*(str(token) for token in tokens))
+        path = (record.ref.path or "") + json_pointer(*(str(token) for token in tokens))  # under a list member's path
         node: Any = record.model_dump(mode="json")
         for token in tokens:
             node = node[token]

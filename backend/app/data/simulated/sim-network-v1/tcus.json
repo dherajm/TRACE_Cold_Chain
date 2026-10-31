@@ -1,0 +1,52 @@
+[
+  {
+    "tcu_id": "TCU-AIR-P1",
+    "type": "passive",
+    "product_min_c": 2,
+    "product_max_c": 8,
+    "ambient_min_c": 0,
+    "ambient_max_c": 30,
+    "validated_duration_hours": 120,
+    "monitoring": true
+  },
+  {
+    "tcu_id": "TCU-REEFER-1",
+    "type": "active",
+    "product_min_c": 2,
+    "product_max_c": 8,
+    "ambient_min_c": -20,
+    "ambient_max_c": 40,
+    "validated_duration_hours": 1200,
+    "monitoring": true
+  },
+  {
+    "tcu_id": "TCU-REEFER-R",
+    "type": "active",
+    "product_min_c": 2,
+    "product_max_c": 8,
+    "ambient_min_c": -20,
+    "ambient_max_c": 40,
+    "validated_duration_hours": 1200,
+    "monitoring": true
+  },
+  {
+    "tcu_id": "TCU-REEFER-2",
+    "type": "active",
+    "product_min_c": 2,
+    "product_max_c": 8,
+    "ambient_min_c": -20,
+    "ambient_max_c": 40,
+    "validated_duration_hours": 1200,
+    "monitoring": true
+  },
+  {
+    "tcu_id": "TCU-AIR-A2",
+    "type": "active",
+    "product_min_c": 2,
+    "product_max_c": 8,
+    "ambient_min_c": -10,
+    "ambient_max_c": 40,
+    "validated_duration_hours": 120,
+    "monitoring": true
+  }
+]

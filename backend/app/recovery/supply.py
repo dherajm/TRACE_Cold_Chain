@@ -25,7 +25,7 @@ class SupplyReadError(ValueError):
 def record_input(option: SupplyOption, name: str) -> "InputValue[Any]":
     """A plain field of the option's record, as a Clock input (D1: one record, read by path)."""
     return InputValue(value=getattr(option, name), basis=option.basis, source=option.source,
-                      ref=InputRef(kind=option.ref.kind, id=option.ref.id, path="/" + name), supporting_inputs=[],
+                      ref=InputRef(kind=option.ref.kind, id=option.ref.id, path=(option.ref.path or "") + "/" + name), supporting_inputs=[],
                       assumption_kind=None, rationale=None, evidence_ids=[])
 
 

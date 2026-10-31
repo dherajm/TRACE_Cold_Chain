@@ -104,6 +104,8 @@ def _is_json(value: object) -> bool:
 
 def _value_problem(field: InputSchemaField, value: object) -> str | None:
     """Type check against the schema (P-16 vocabulary); None when the value is valid."""
+    if value == "unknown" and field.allows_unknown:
+        return None  # an accepted answer, kept as a fact so a result can cite it (D3)
     kind = field.type
     if kind == "string":
         ok = isinstance(value, str) and bool(value.strip())

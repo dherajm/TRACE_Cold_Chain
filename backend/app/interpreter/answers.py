@@ -2,6 +2,8 @@
 
 - A value becomes a `user_provided` fact (method `clarification_answer`).
 - "unknown" leaves the input missing (`answered_unknown`); nothing is defaulted.
+  For an input whose schema accepts "unknown" (D3), the answer is a fact with
+  value "unknown" instead, so a result can cite it.
 - An assumption needs a value and a rationale; its fact has basis `assumption`.
 - Answering a conflict question resolves it: from then on only the user's
   answer is used for that input.
@@ -57,6 +59,15 @@ class _Answer:
 class _TypeConfirmation:
     scenario_type: str  # a ScenarioType value, or "none_of_these"
     subtype: str | None = None
+
+
+def _accepts_unknown(ctx: _IntakeContext, target: str, kind: str) -> bool:
+    fields = [f for schema in ctx.schemas for f in schema.input_schema if f.name == target]
+    return kind != "required_group" and bool(fields) and all(f.allows_unknown for f in fields)
+
+
+def _unit_of(ctx: _IntakeContext, target: str) -> Any:
+    return next(f.unit for schema in ctx.schemas for f in schema.input_schema if f.name == target)
 
 
 def _entries(
@@ -140,9 +151,11 @@ def _apply_answers(
                 continue
             target, kind = conflict.input_name, "conflict"
             resolved.append(target)
-        if answer.form == "unknown":
+        if answer.form == "unknown" and not _accepts_unknown(ctx, target, kind):
             answered_unknown.append(target)  # stays missing; never defaulted (EC-SEN-08)
             continue
+        if answer.form == "unknown":
+            answer = replace(answer, value="unknown", unit=_unit_of(ctx, target))
         if answer.form == "assumption" and not (isinstance(answer.rationale, str) and answer.rationale.strip()):
             errors.append(_error(where, "an assumption needs a rationale", ASSUMPTION_RATIONALE_REQUIRED))  # EC-SEN-10
             continue

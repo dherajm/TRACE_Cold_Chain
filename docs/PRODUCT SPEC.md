@@ -761,7 +761,7 @@ Input schema for `transport_disruption`. Accepted bases for required inputs: `us
 | `shipment_quantity`, `packaging_profile` | integers | Yes when a route plan is given; "unknown" is an accepted answer | Needed for cost (TC-01). If unknown, cost is `unknown`, citing the answer as its input. |
 | `mode_selection` | subset of {air, ocean, road, rail, multimodal} | No | Default: all modes that have profiles. |
 | `disruptions`, `weather_conditions`, `temperature_excursions`, `season`, ambient overrides | §7.6 | No | |
-| `candidate_options`, `quotes`, rate and fee overrides | §7.6, §9.6 | No | |
+| `candidate_options`, `quotes`, rate and fee overrides | §7.6, §9.6 | No (without a route plan, `candidate_options` must be declared, an empty list included: D4) | `candidate_options` is a list of supply options (AGENT_CONTRACTS.md §6.3, D1). |
 | `cost_currency` | ISO 4217 | Required if any user-entered cost exists | |
 | `analysis_start_date` | date | No | Display only. |
 

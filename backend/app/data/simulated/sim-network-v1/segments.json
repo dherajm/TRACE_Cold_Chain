@@ -1,0 +1,42 @@
+[
+  {
+    "segment_id": "SEG-ROAD-ORIGIN-AIRPORT-O"
+  },
+  {
+    "segment_id": "SEG-AIR-AIRPORT-O-AIRPORT-D"
+  },
+  {
+    "segment_id": "SEG-ROAD-AIRPORT-D-DEST"
+  },
+  {
+    "segment_id": "SEG-ROAD-ORIGIN-PORT-O"
+  },
+  {
+    "segment_id": "SEG-RED-SEA"
+  },
+  {
+    "segment_id": "SEG-CAPE"
+  },
+  {
+    "segment_id": "SEG-ROAD-PORT-D-DEST"
+  },
+  {
+    "segment_id": "SEG-ROAD-ORIGIN-RAIL-O"
+  },
+  {
+    "segment_id": "SEG-EURASIA-RAIL",
+    "weather_delay_table": []
+  },
+  {
+    "segment_id": "SEG-ROAD-RAIL-D-DEST"
+  },
+  {
+    "segment_id": "SEG-ARABIAN-SEA"
+  },
+  {
+    "segment_id": "SEG-ROAD-HUB-PORT-HUB-AIRPORT"
+  },
+  {
+    "segment_id": "SEG-AIR-HUB-AIRPORT-AIRPORT-D"
+  }
+]

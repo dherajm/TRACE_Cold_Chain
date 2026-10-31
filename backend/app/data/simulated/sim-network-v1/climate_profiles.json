@@ -1,0 +1,80 @@
+[
+  {
+    "season": "spring_autumn",
+    "element_id": "SEG-ROAD-ORIGIN-AIRPORT-O",
+    "min_c": 10,
+    "max_c": 25
+  },
+  {
+    "season": "spring_autumn",
+    "element_id": "SEG-AIR-AIRPORT-O-AIRPORT-D",
+    "min_c": 10,
+    "max_c": 25
+  },
+  {
+    "season": "spring_autumn",
+    "element_id": "SEG-ROAD-AIRPORT-D-DEST",
+    "min_c": 10,
+    "max_c": 25
+  },
+  {
+    "season": "spring_autumn",
+    "element_id": "SEG-ROAD-ORIGIN-PORT-O",
+    "min_c": 10,
+    "max_c": 25
+  },
+  {
+    "season": "spring_autumn",
+    "element_id": "SEG-RED-SEA",
+    "min_c": 10,
+    "max_c": 25
+  },
+  {
+    "season": "spring_autumn",
+    "element_id": "SEG-CAPE",
+    "min_c": 10,
+    "max_c": 25
+  },
+  {
+    "season": "spring_autumn",
+    "element_id": "SEG-ROAD-PORT-D-DEST",
+    "min_c": 10,
+    "max_c": 25
+  },
+  {
+    "season": "spring_autumn",
+    "element_id": "SEG-ROAD-ORIGIN-RAIL-O",
+    "min_c": 10,
+    "max_c": 25
+  },
+  {
+    "season": "spring_autumn",
+    "element_id": "SEG-EURASIA-RAIL",
+    "min_c": -10,
+    "max_c": 25
+  },
+  {
+    "season": "spring_autumn",
+    "element_id": "SEG-ROAD-RAIL-D-DEST",
+    "min_c": 10,
+    "max_c": 25
+  },
+  {
+    "season": "spring_autumn",
+    "element_id": "SEG-ARABIAN-SEA",
+    "min_c": 10,
+    "max_c": 25
+  },
+  {
+    "season": "spring_autumn",
+    "element_id": "SEG-ROAD-HUB-PORT-HUB-AIRPORT",
+    "min_c": 10,
+    "max_c": 25
+  },
+  {
+    "season": "spring_autumn",
+    "element_id": "SEG-AIR-HUB-AIRPORT-AIRPORT-D",
+    "min_c": 10,
+    "max_c": 25
+  }
+]

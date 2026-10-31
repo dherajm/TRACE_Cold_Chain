@@ -213,10 +213,21 @@ def test_ec_sen_14_unstated_scheduled_receipts_are_asked_for() -> None:
     assert q.accepted_answer_forms == ("value", "unknown", "assumption")
 
 
-def test_route_plan_satisfies_the_current_plan_arrival_group() -> None:
-    route_plan = {**fact("current_node", "N-1"), **fact("destination_node", "N-2"), **fact("ready_day", 1, "day"),
-                  **fact("current_route_profile_id", "R-1")}
-    assert scenario_of(interpret(raw(structured_facts=without("new_arrival_day", **route_plan)))).missing_inputs == ()
+ROUTE_PLAN = {**fact("current_node", "N-1"), **fact("destination_node", "N-2"), **fact("ready_day", 1, "day"),
+              **fact("current_route_profile_id", "R-1")}
+
+
+@pytest.mark.parametrize(("quantity", "packaging"), [
+    (5000, {"units_per_pallet": 500, "gross_kg_per_pallet": 250, "pallets_per_container": 20}), ("unknown", "unknown")])
+def test_route_plan_satisfies_the_current_plan_arrival_group(quantity: Any, packaging: Any) -> None:
+    shipment = {**fact("shipment_quantity", quantity, "inventory_units"), **fact("packaging_profile", packaging)}
+    s = scenario_of(interpret(raw(structured_facts=without("new_arrival_day", **ROUTE_PLAN, **shipment))))
+    assert s.missing_inputs == ()
+
+
+def test_d3_a_route_plan_without_its_shipment_leaves_the_group_missing() -> None:
+    s = scenario_of(interpret(raw(structured_facts=without("new_arrival_day", **ROUTE_PLAN))))
+    assert [(m.input_name, m.reason) for m in s.missing_inputs] == [("current_plan_arrival", "missing")]
 
 
 def test_partial_route_plan_leaves_the_group_missing() -> None:
@@ -224,7 +235,7 @@ def test_partial_route_plan_leaves_the_group_missing() -> None:
     assert [(m.input_name, m.reason) for m in s.missing_inputs] == [("current_plan_arrival", "missing")]
     (q,) = s.clarification_questions
     assert q.target == "required_group"
-    assert q.prompt.endswith("new_arrival_day or original_arrival_day + delay_days or current_node, destination_node, ready_day, current_route_profile_id.")
+    assert q.prompt.endswith("new_arrival_day or original_arrival_day + delay_days or current_node, destination_node, ready_day, current_route_profile_id, shipment_quantity, packaging_profile.")
 
 
 # --- Derivations and conflicts (FR-SEN-11, FR-SEN-13, EC-SEN-07, EC-SEN-13) --------------------------------

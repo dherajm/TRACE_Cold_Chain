@@ -490,7 +490,16 @@ This follows spec §6.4. All operations are pure.
 
 **`CoverageAssessment`**: `{analyzer_id: str, analyzer_version: str, result: CoverageResult, reasons: list[str], missing_inputs: list[MissingInput], conflicts: list[Conflict]}`.
 
-`ReferenceData` holds the simulated-dataset records requested via `required_data`, each value as an `InputValue` with `basis = "simulated"` and `source = "simulated"` unless overridden (spec §7.6). Its structure mirrors spec §7.6 entities.
+`ReferenceData` holds the simulated-dataset records requested via `required_data`, with `basis = "simulated"` and `source = "simulated"` unless overridden (spec §7.6). Its structure mirrors spec §7.6 entities.
+
+**Implemented (M8 batch 8B, owner-approved recommendations 2026-11-01):**
+
+- **Record shape.** Each dataset record carries one record-level `ref` (`profile_parameter`, its own ID), `basis`, and `source`, and its plain fields are read by RFC 6901 path into it, the pattern of the TTCE and supply-option records (batch 7B-4, D1), rather than an `InputValue` per field. `ReferenceData` (`app/models/reference.py`) holds route profiles, nodes (delay tables) and node authorizations, segments, TCUs, carriers, climate profiles, and shipments.
+- **`DataRequest` (P-18).** `{entity_type, ids: list | None}`; `None` asks for every record of the type, because route-profile IDs are only known after lookup. `transport_disruption.required_data` requests nothing without a route plan; with one, the whole network and the affected shipment.
+- **Adapter.** `app/adapters/simulated.py::SimulatedDataAdapter` loads `app/data/simulated/sim-network-v1/` (JSON with a version manifest, ADR-10), validates every file (`app/models/network.py`), and raises `DatasetInvalid` on a missing or invalid file. An unknown requested ID is `UnknownRecord`. The dataset is the TF-1 network, moved from the test fixture; node labels and types, which TF-1 does not give, are absent.
+- **`run(inputs, data)`.** `app/analyzers/transport_disruption/run.py::run` maps `EffectiveInputs` and `ReferenceData` (`inputs.py`) onto `TransportRunInputs`, then runs; `inputs.compliance_request` builds every candidate's compliance subject. Scenario values are their facts; a member of a list-valued fact (a disruption, weather condition, receipt, candidate option, ambient override) is that fact at the member's index (`/0`, a record ref path allowed only for list members). Spec defaults without a fact (`mode_selection`: all modes that have profiles; no excluded profiles; with a route plan and no `candidate_options`, no supply options; expected ambient unknown without a season or override) are `config` inputs of `transport_disruption-v1`, basis `assumption` (model convention), never a propagated source. A route plan's shipment quantity and packaging come from their facts, "unknown" included, else the affected shipment's record (D3).
+- **Open (owner decision needed):** declared temperature excursions have no default. GDP-TEMP-02 reads nothing but them and a threshold, so "none declared" must be a citable fact, an empty list included, like the supply-option list (D4); until decided, a route-plan run without `temperature_excursions` fails closed (`RunInputsInvalid`).
+- **Open (spec gap):** a current plan whose route profile is excluded (for example by `mode_selection`) is never estimated, so the baseline has no Day A. The run refuses it with `TransportRunError` until the owner decides. Malformed list members and model errors in mapped inputs are reported as `RunInputsInvalid` naming the input.
 
 ### 3.5 Operation `route`
 
@@ -1077,7 +1086,7 @@ Pure logic, called by the orchestrator. The orchestrator persists variants and r
 | `run_id` | `Id` | |
 | `variant_id` | `Id` | |
 | `sequence` | `int` | Unique per variant, increasing |
-| `effective_input_snapshot` | `EffectiveInputs` | All inputs with bases and references |
+| `effective_input_snapshot` | `EffectiveInputs` | All inputs with bases and references: `{facts: list[Fact], unknown_inputs: list[str]}`, one active, confirmed, mapped fact per input name in name order, and the inputs answered "unknown" (M8 batch 8B, `app/models/workspace.py`) |
 | `versions` | `VersionSet` | |
 | `outputs` | `RunOutputs` | Below |
 | `trace` | `list[TraceEntry]` | |
@@ -1569,7 +1578,7 @@ All codes are † (Recommended names). Statuses follow architecture §9.4.
 | P-15 | Unknown `question_id` | Error and status | `UNKNOWN_REFERENCE`, 422 |
 | P-16 | Input-schema type vocabulary | Type names | Reuse the §1.2 primitives |
 | P-17 | "One of" requirements | Representation | `required_group` |
-| P-18 | `required_data` | Request structure | List of entity type + IDs |
+| P-18 | `required_data` | Request structure | **Resolved** (owner-approved TD default, 2026-11-01): `DataRequest{entity_type, ids: list \| None}` (§3.4) |
 | P-19 | Leg references | Stable leg identifier for excursions and overrides | 1-based leg index within the profile |
 | P-20 | Quote-to-alternative link | Field name | `profile_id` |
 | P-21 | Output ordering | Order of alternatives and candidates in outputs | **Approved by owner (2026-10-31), as presentation order (PO-1):** ascending by ID in code-point order, defined explicitly (§8.3) and never taken from JSON serialization |

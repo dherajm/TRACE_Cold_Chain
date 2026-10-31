@@ -122,7 +122,8 @@ def transport_dossier_claims(
                 raise DossierBlocked(
                     f"{cid}: an adapter supply option's values are read from a profile_parameter, which no claim "
                     "reference kind cites (D1 keeps ClaimReferences unchanged); an owner decision is needed")
-            quantity = echo_from(InputRef(kind=option.ref.kind, id=option.ref.id, path="/quantity"), value=option.quantity,
+            quantity = echo_from(InputRef(kind=option.ref.kind, id=option.ref.id, path=(option.ref.path or "") + "/quantity"),
+                                 value=option.quantity,
                                  unit="inventory_units", basis=option.basis, source=option.source)
             for field, kind, label, value in (("quantity", ClaimKind.QUANTITY, "quantity", quantity),
                                               ("arrival_day", ClaimKind.DATE, "arrival day", evaluation.arrival_day),

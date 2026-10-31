@@ -982,7 +982,7 @@ No SAP credentials are needed. To reset local data, delete the file at `TRACE_DB
 | Batch | Scope | Gates |
 |-------|-------|-------|
 | 8A (built) | Typed `AnalyzerRunOutput` and `RunOutputs`; `transport_disruption/run.py::run_transport` over `TransportRunInputs`, composing the existing engine boundaries into one trace (the caller injects the trace builder and adds derivations, compliance, and the recommendation) | None. Extended in the M7 closeout: supply options (D1) and no candidates (D4) |
-| 8B | `EffectiveInputs` and `ReferenceData` models (spec §7.6), `required_data` (P-18 TD default), the simulated adapter and `data/simulated/` (the TF-1 subset as data, not test code), mapping onto `TransportRunInputs` and compliance subjects; then `run(inputs, data)` | P-18 (TD default). Also: `shipment_quantity` and `packaging_profile` are required inputs when a route plan is given, "unknown" accepted (D3); the clarification loop and the analyzer schema must enforce it, and an "unknown" answer must reach the TTCE as a citable fact |
+| 8B (built 2026-11-01) | `EffectiveInputs` and `ReferenceData` models (spec §7.6), `required_data` (P-18 TD default), the simulated adapter and `data/simulated/` (the TF-1 subset as data, not test code), mapping onto `TransportRunInputs` and compliance subjects; then `run(inputs, data)` | P-18 (TD default). Also: `shipment_quantity` and `packaging_profile` are required inputs when a route plan is given, "unknown" accepted (D3); the clarification loop and the analyzer schema must enforce it, and an "unknown" answer must reach the TTCE as a citable fact. **Built:** `models/reference.py`, `models/network.py`, `models/workspace.py`, `adapters/simulated.py`, `data/simulated/sim-network-v1/`, analyzer `required_data.py`, `inputs.py`, `run.py::run`; D3 in the schema (route-plan option) and intake ("unknown" kept as a fact); `candidate_options` added to the schema (spec §10.4). TF-1 V1 from facts and the dataset reproduces its golden values; insulin and AC-19 run through the same entry point (`tests/regression/test_dataset_run.py`). **Open:** declared excursions have no citable default (contracts §3.4) |
 | 8C | `Workspace`, `Variant`, immutable baseline and variant input snapshots, `create_workspace`, `create_variant` (≤ 10), `reset_variant` | **P-31** (workspace ID), **P-33** (baseline edit error) |
 | 8D | Control catalog (`controls.py`), `validate_edits` (contracts §8.5), `dependent_outputs` expansion (D-1) | P-32 (TD default) |
 | 8E | `compute_changed_outputs` and `compare` (`ComparisonView`) | **Owner decision needed:** AC-29 lists "the ranking" and "the dossier" among `changed_outputs`, which are not `RunOutputs` positions, and does not say whether provenance-only differences (for example a rule result's reason text) count |
@@ -1114,7 +1114,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | P-15 | Unknown `question_id` | Owner | 422 | M6 |
 | P-16 | Schema type vocabulary | TD | §1.2 primitives | — |
 | P-17 | "One of" inputs | TD | `required_group` | — |
-| P-18 | `required_data` | TD | Entity type + IDs | — |
+| P-18 | `required_data` | **Approved** (owner, 2026-11-01) | Entity type + IDs (`None`: all of the type) | M8 batch 8B |
 | P-19 | Leg references | TD | 1-based index | — |
 | P-20 | Quote link | TD | `profile_id` | — |
 | P-21 | Output ordering | **Approved** (owner, 2026-10-31, as PO-1) | Ascending ID, code-point order; presentation order defined explicitly (contracts §8.3) | — |
@@ -1162,7 +1162,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | ADR-07 | Audit storage | Pending Confirmation | Owner | Same database | M9 |
 | ADR-08 | Single worker + locks | Recommended | TD | Adopted (§8.5) | — |
 | ADR-09 | Canonical JSON and hash scope | **Confirmed by the owner** (ADR-09A, ADR-09B) | Approved | = C-01 | — |
-| ADR-10 | JSON config and data | Recommended | TD | Adopted | — |
+| ADR-10 | JSON config and data | **Approved** (owner, 2026-11-01) | TD | Adopted: `sim-network-v1` manifest and entity files | M8 batch 8B |
 | ADR-11 | Workspace ID | Pending Confirmation | Owner | = P-31 | M8 |
 | ADR-12 | Frontend state | Pending Confirmation | Owner | Built-in React state | M11 |
 | ADR-13 | Navigation | Pending Confirmation | Owner | View state | M11 |

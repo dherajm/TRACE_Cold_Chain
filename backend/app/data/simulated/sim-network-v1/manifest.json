@@ -1,0 +1,14 @@
+{
+  "dataset_id": "sim-network-v1",
+  "dataset_version": "sim-network-v1",
+  "description": "Simulated network dataset (spec Â§7.6): the TF-1 network (spec Â§11.2), moved from the test fixture. All values simulated; amounts in minor units (EUR cents). Segment road/air IDs, carrier IDs, cost-item codes, charge bases, categories, leg placement of cost items, TCU product ranges and monitoring flags, and the first SEAAIR leg's TCU are fixture choices that leave every golden value unchanged (see tests/fixtures/tf1_network.json). Node labels and node types are not given by the spec for TF-1 and are omitted.",
+  "files": {
+    "nodes": "nodes.json",
+    "segments": "segments.json",
+    "route_profiles": "route_profiles.json",
+    "tcus": "tcus.json",
+    "carriers": "carriers.json",
+    "climate_profiles": "climate_profiles.json",
+    "shipments": "shipments.json"
+  }
+}
