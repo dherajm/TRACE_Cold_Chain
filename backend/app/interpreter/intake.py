@@ -14,6 +14,10 @@ Owner-approved decisions applied:
 - P-11: a structured fact may carry `evidence_ids`; assumptions come only from
   clarification answers. The orchestrator validates the links (FR-EVD-06).
 - P-46: `scenario_id` is 1 to 64 characters from `A-Z a-z 0-9 . _ -`.
+- I-1 (2026-10-31): `data_origin` is set by the server, never by the client. A
+  simulated fixture loaded through this normal intake path keeps basis
+  `simulated` (and so source `simulated`); every other structured fact is
+  `user_provided`. Clarification answers and confirmations are always the user's.
 
 Results are private structures until C-10 is decided (see app.models.scenario).
 """
@@ -22,7 +26,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -69,6 +73,9 @@ class _IntakeContext:
     actor_id: str
     now: str
     ids: Callable[[], str]
+    # I-1: who supplied the structured facts. Set only by the orchestrator (a fixture loader
+    # passes "simulated_fixture"); no request field reaches it.
+    data_origin: Literal["user", "simulated_fixture"]
 
 
 @dataclass(frozen=True)
@@ -218,6 +225,8 @@ def _validate_input(raw: Mapping[str, Any], schemas: Sequence[AnalyzerSchemaRef]
 
 def _interpret(raw: object, ctx: _IntakeContext) -> _InterpretResult:
     """Record a new scenario's facts, suggest its type, and list what is missing (contracts §2.3)."""
+    if ctx.data_origin not in ("user", "simulated_fixture"):
+        raise ValueError(f"unknown data_origin {ctx.data_origin!r}: the orchestrator sets it (I-1)")
     if not isinstance(raw, Mapping):
         return _InterpretResult(None, (), (), (_error(None, "the scenario input must be a JSON object"),))
     errors = _validate_input(raw, ctx.schemas)
@@ -225,9 +234,10 @@ def _interpret(raw: object, ctx: _IntakeContext) -> _InterpretResult:
         return _InterpretResult(None, (), (), tuple(errors))
 
     known_names = {field.name for schema in ctx.schemas for field in schema.input_schema}
+    basis = Basis.SIMULATED if ctx.data_origin == "simulated_fixture" else Basis.USER_PROVIDED
     facts = tuple(
         _Fact(
-            fact_id=ctx.ids(), name=name, value=entry["value"], unit=entry.get("unit"), basis=Basis.USER_PROVIDED,
+            fact_id=ctx.ids(), name=name, value=entry["value"], unit=entry.get("unit"), basis=basis,
             evidence_ids=tuple(entry.get("evidence_ids", ())), extraction_method=ExtractionMethod.STRUCTURED_INPUT,
             confirmation=Confirmation.CONFIRMED, entered_by=ctx.actor_id, entered_at=ctx.now,
             mapping_status="mapped" if name in known_names else "unmapped",

@@ -4,12 +4,9 @@ Pure: no I/O, clock reads, or randomness. It builds candidates, evaluates each
 with the Stock-out Clock, and ranks them. It does not evaluate compliance or
 choose the recommendation; the orchestrator does that after compliance.
 
-Only the numerical kernel is implemented. The contract-facing
-`plan_candidates(PlannerRequest, TraceBuilder) -> PlannerResult` is not: its
-outputs need a `source` assignment for TRACE-computed values (C-10), and
-Clock-derived values have no rule IDs for their trace entries (C-08). Until
-then the result is a private structure that must not be serialized,
-persisted, or passed across a component boundary (Technical Design §5.3).
+The result is a private structure that must not be serialized, persisted, or
+passed across a component boundary (Technical Design §5.3). The contract-facing
+path for transport candidates is `app.recovery.boundary`.
 """
 
 import re

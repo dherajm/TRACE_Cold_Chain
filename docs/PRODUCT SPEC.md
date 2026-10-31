@@ -279,7 +279,7 @@ This is a conceptual contract. Interface names may change during implementation.
 | ARCH-06 | M | Compliance rule packs are separate from analyzers and versioned, and are evaluated by the shared compliance framework. |
 | ARCH-07 | M | All data access goes through adapters called by the orchestrator. The simulated adapter is the default. Engines receive data as arguments. |
 | ARCH-08 | M | The insulin and TF-1 fixtures exist only as simulated data and tests. No production code path references their IDs, names, or values. |
-| ARCH-09 | M | Every model carries a version (`clock_conventions_version`, `ttce-time-v1`, `ttce-cost-v1`, `recovery_planner_version`, rule-pack versions, dataset version), recorded in each run and dossier. |
+| ARCH-09 | M | Every model carries a version (`clock_conventions_version`, `ttce-time-v1`, `ttce-cost-v1`, `ttce-quote-v1`, `recovery_planner_version`, `compliance_engine_version`, `interpreter_derivation_version`, rule-pack versions, dataset version), recorded in each run and dossier. |
 | ARCH-10 | M | LLM assistance is isolated. Its outputs pass deterministic validators (FR-LLM-08) and reach engines only as facts a human has confirmed. |
 | ARCH-11 | M | Engines are reusable libraries with no analyzer-specific state, so a future analyzer (e.g., `tariff_change`) can reuse the TTCE. |
 
@@ -305,11 +305,11 @@ Every fact, input value, estimate, and material dossier claim carries a **`basis
 
 **Source assignment (C-10, resolved by the owner, 2026-10-31).**
 
-- **Direct source.** A record or value that enters TRACE (user-entered facts, clarification answers, workspace edits, quotes, supply options, and evidence; adapter and fixture data) carries the source of the system it came from, set once at entry. A simulated origin is never relabelled by the path it entered through: fixture data stays `simulated` even when submitted through the normal user intake path.
+- **Direct source.** A record or value that enters TRACE (user-entered facts, clarification answers, workspace edits, quotes, supply options, and evidence; adapter and fixture data) carries the source of the system it came from, set once at entry. A simulated origin is never relabelled by the path it entered through: fixture data stays `simulated` even when submitted through the normal user intake path; the server, never the client, marks such a submission as a fixture (owner decision I-1, 2026-10-31).
 - **Propagated source.** Every derived value and every record that TRACE computes or assembles carries a source computed from its supporting inputs: `simulated` if any is `simulated`, `user_input` if all are `user_input`. This includes the mixed-origin `Scenario`, `Workspace`, and `Variant` records, whose supporting inputs are the data values they hold. The source never reflects the computing component or the user who started the scenario.
 - **Supporting inputs are the complete data dependencies.** `supporting_inputs` lists every data value the applied rules read and that could affect the output, including inputs whose value is `unknown` and inputs that decided a branch. Configuration (rule-pack thresholds, templates, model conventions, the analyzer registry) may be listed for completeness, but it carries no data origin and is excluded from source propagation.
 - **Workflow records.** `trace_workflow` marks records that contain only TRACE workflow content and have no data lineage: clarification questions generated purely from templates (missing-input and analyzer-choice questions), the decision record, and pure state-transition audit entries. It is never used on a value, fact, estimate, material claim, trace entry, or any record with data lineage. It is not simulated data and never triggers the SIMULATED DATA badge (FR-UI-14 unchanged). The decision record points to the run, dossier, and recommendation claim, which carry the recommendation's propagated source.
-- **Unknown values.** An unknown caused by an evaluated input (a supplied input whose value is `unknown`, or an unknown upstream result) lists that input in `supporting_inputs`. An unknown caused by absent information names the missing data in its reason; data never supplied cannot be referenced. Whether an unknown result can have no contributing data inputs at all is open until the M2–M5 code paths are inspected.
+- **Unknown values.** An unknown caused by an evaluated input (a supplied input whose value is `unknown`, or an unknown upstream result) lists that input in `supporting_inputs`. An unknown caused by absent information names the missing data in its reason; data never supplied cannot be referenced. D-E2 stays open: whether an unknown result can have no contributing data inputs. Recorded finding: every inspected M2–M5 unknown-producing path reads at least one data input (`tests/regression/test_unknown_inputs.py`). This is not a universal guarantee; D-E2 is revisited when the M8 analyzer's unknown-producing paths exist. Meanwhile `propagate_source` fails closed on an empty input set, and no source is invented. D-E2 does not block independent M7 work.
 - The `source` of facts first proposed by the optional LLM stays deferred with that functionality. Precedence among SAP sources is a separate, open decision.
 
 **Basis summary for derived values.** Every `derived` output also shows which bases appear among its supporting inputs, e.g., "Derived from: simulated (9), user-provided (2)". If any supporting input is `simulated`, the output is also labelled SIMULATED ESTIMATE in the UI.
@@ -320,7 +320,7 @@ Every fact, input value, estimate, and material dossier claim carries a **`basis
 - A `null` with any other basis is allowed only where §8.1 or §9.5 permits it, and carries a `null_meaning`: `does_not_occur`, `unbounded`, `empty_horizon`, `not_needed`, or `not_applicable`.
 - Inputs may still use the literal `unknown` where §7.6 allows it, and estimate statuses keep their §9.5 names.
 
-This changes no calculation. Unit strings and output-path formats remain open (AGENT_CONTRACTS.md P-06, P-07).
+This changes no calculation. Unit strings are the owner-approved fixed set of AGENT_CONTRACTS.md P-06 (`inventory_units`, `hours`, `day`, `kg`, `celsius`, `minor_units`, `basis_points`); `day` is used for day numbers and counts of days alike. Output references (`output_ref`, `changed_outputs`, `dependent_outputs`) and record paths are RFC 6901 JSON Pointers into the JSON form of the referenced document (P-07, owner decision 2026-10-31): for example `/alternatives/ALT-AIR/cost/total`; `~` is escaped as `~0` and `/` as `~1`, so any ID is safe; array positions are 0-based as RFC 6901 defines, and a leg's 1-based `leg_index` (P-19) is a field value, never an array position. In a run's outputs, collections whose membership depends on the inputs are keyed by the member's own ID, so their pointers stay stable across variants (for example `/analyzer_output/transport_estimates/alternatives/ALT-AIR/cost/total`); presentation order is defined separately and never taken from JSON serialization (AGENT_CONTRACTS.md §8.3, owner decisions 2026-10-31). A trace entry's ID is derived from its output pointer (`rt-` and 32 hex digits of its SHA-256): unique within one run's trace, identical across runs for the same output, so dossier claims that reference it hash reproducibly.
 
 ### 7.2 Scenario input
 
@@ -394,7 +394,7 @@ Evidence records are immutable. A correction creates a superseding record, and b
 |--------|--------|
 | **Workspace** | One per scenario, created on `DETECTED`. Holds `baseline_variant_id`, the variant list (at most 10), and `decision_variant_id`. |
 | **Variant** | `variant_id`, `name`, `parent_variant_id`, input overrides (each a fact with its basis), `created_by`, and `locked` (true after its decision is approved). The baseline variant holds the confirmed scenario inputs and is immutable. |
-| **Run** | `run_id`, `variant_id`, `sequence`, the effective-input snapshot (all inputs with bases and references), versions (analyzer, `ttce-time-v1`, `ttce-cost-v1`, `clock_conventions_version`, `recovery_planner_version`, rule packs, dataset), outputs, calculation trace, dossier and `dossier_version`, `changed_outputs` since the previous run, `created_by`, `created_at`, and `replay_of` (used only once replay, FR-WS-08, is implemented). Runs are immutable. |
+| **Run** | `run_id`, `variant_id`, `sequence`, the effective-input snapshot (all inputs with bases and references), versions (analyzer, `ttce-time-v1`, `ttce-cost-v1`, `ttce-quote-v1`, `clock_conventions_version`, `recovery_planner_version`, `compliance_engine_version`, `interpreter_derivation_version`, rule packs, dataset), outputs, calculation trace, dossier and `dossier_version`, `changed_outputs` since the previous run, `created_by`, `created_at`, and `replay_of` (used only once replay, FR-WS-08, is implemented). Runs are immutable. |
 
 ### 7.6 Transport network data model
 
@@ -442,6 +442,7 @@ A section with nothing to show says "Not available" and gives the reason. It is 
 **Claim provenance and references (P-51, resolved by the owner, 2026-10-31).**
 
 - Each material claim makes exactly one atomic material assertion. A statement with more than one is split into separate claims.
+- A claim's `kind` is one of the eight kinds listed above: `number`, `date`, `time`, `quantity`, `cost`, `duration`, `compliance_result`, `external_event_statement` (P-40, owner-directed 2026-10-31).
 - When a claim carries a value that fully represents it, the claim's `basis`, `source`, and `supporting_inputs` equal the value's. A claim without a value keeps its own provenance and, when derived, still references its trace entries.
 - References are complete. A claim's trace references include its value's trace entry and every upstream trace entry reached through run-output inputs, transitively, plus every fact, evidence, and quote ID among the inputs of the claim and of those entries. Each reference list is in ascending Unicode code-point order, without duplicates. An unresolved dependency or a cycle fails validation.
 
@@ -552,7 +553,7 @@ Calculation traces (FR-TRC-01) cite these IDs, each with rule version `clock-v1`
 
 ## 9. Transit-Time and Cost Engine (TTCE)
 
-The TTCE estimates each transport alternative's door-to-door timeline, arrival, and cost. It is deterministic and versioned (`ttce-time-v1`, `ttce-cost-v1`). Its outputs are `derived` estimates whose supporting inputs carry their own bases. Formula IDs below appear in calculation traces.
+The TTCE estimates each transport alternative's door-to-door timeline, arrival, and cost. It is deterministic and versioned (`ttce-time-v1`, `ttce-cost-v1`, and `ttce-quote-v1` for the quote rules). Its outputs are `derived` estimates whose supporting inputs carry their own bases. Formula IDs below appear in calculation traces.
 
 ### 9.1 Units and conventions
 
@@ -628,7 +629,9 @@ Costs are compared only when all alternatives being ranked share one currency. O
 | `unavailable` | No route profile for this origin, destination, and mode | No; listed with the reason |
 | `excluded` | Mode or route deselected by the user | No; listed |
 
-### 9.6 Quotes
+### 9.6 Quotes (`ttce-quote-v1`)
+
+The quote rules change both cost and transit, so they carry their own version, `ttce-quote-v1`, rather than the time or cost model's (owner decision V-1a, 2026-10-31). A used quote always replaces the modelled cost; it replaces transit only in addition, never alone.
 
 A user-provided quote for an alternative holds:
 
@@ -696,7 +699,7 @@ Priority: **M** = Must (MVP), **S** = Should, **O** = Optional, **D** = Deferred
 | FR-SEN-08 | M | Once the type is known, list missing required inputs, unconfirmed proposed facts, inputs with an unaccepted basis, and conflicts. |
 | FR-SEN-09 | M | Generate one clarification question per missing input or conflict from schema templates. Each question states its reason and accepts a value, `unknown`, or an assumption with a rationale. |
 | FR-SEN-10 | M | Process answers. A value becomes `user_provided`. `unknown` leaves the input missing and is never defaulted. An assumption becomes `assumption`, with its rationale and author; an assumption without a rationale returns HTTP 422. Then re-run intake. |
-| FR-SEN-11 | M | Apply schema-defined derivations deterministically, e.g., `new_arrival_day = original_arrival_day + delay_days`, or the TTCE-computed arrival of the current plan. Conflicts between a derived or computed value and a directly supplied value raise a conflict question; neither is picked silently. |
+| FR-SEN-11 | M | Apply schema-defined derivations deterministically, e.g., `new_arrival_day = original_arrival_day + delay_days`, or the TTCE-computed arrival of the current plan. Conflicts between a derived or computed value and a directly supplied value raise a conflict question; neither is picked silently. A derived fact is a calculated value: traces cite `SEN-DER-01` (the integer sum of the schema-declared operands), version `interpreter_derivation_version` (`sen-derivation-v1`), at the run output `/derived_inputs/<input name>`, reading each parent fact with its basis (owner decision 2026-10-31). |
 | FR-SEN-12 | M | Never supply default values for external events, such as the duration of a named closure or strike. |
 | FR-SEN-13 | M | Conflicts between adapter data and user-provided values raise a clarification question. Neither silently overrides the other. |
 | FR-SEN-14 | M | Be idempotent on `scenario_id`. Resubmitting an identical input returns the existing scenario. The same ID with different content returns HTTP 409. |
@@ -771,7 +774,7 @@ Input schema for `transport_disruption`. Accepted bases for required inputs: `us
 | FR-TTC-03 | M | Return per alternative: status (§9.5), legs with start, end, waits, and delays by rule, `T`, `A`, the arrival hour offset, TCU usage hours, the cost breakdown with each item's basis, total and currency, "not modelled" notes, excluded cost items, and `supporting_inputs`. |
 | FR-TTC-04 | M | Never return a value for a quantity whose required inputs or model rules are missing. Return `unknown` with the specific reason instead. |
 | FR-TTC-05 | M | **Table requirements.** A capacity restriction on an element without a capacity-delay table returns HTTP 422. A weather condition on an element with no weather-delay table at all returns HTTP 422. A weather condition on an element whose table exists but has no entry for a particular (mode, condition) is accepted: the scenario runs, transit is unchanged for that effect, and the affected alternatives show "not modelled" (TT-03). |
-| FR-TTC-06 | M | Record `ttce-time-v1` and `ttce-cost-v1` in every output. |
+| FR-TTC-06 | M | Record `ttce-time-v1`, `ttce-cost-v1`, and `ttce-quote-v1` in every output. |
 
 ### 10.6 Inventory Impact Engine: Stock-out Clock (FR-CLK)
 
@@ -810,6 +813,7 @@ Input schema for `transport_disruption`. Accepted bases for required inputs: `us
 | `REC-RANK-04` | Earlier arrival day |
 | `REC-RANK-05` | Lower cost; `unknown` after every known cost |
 | `REC-RANK-06` | Candidate ID ascending, by Unicode code point |
+| `REC-RANK-07` | Rank assignment: evaluable candidates get 1-based ranks in the lexicographic order of `REC-RANK-01` to `REC-RANK-06`; candidates that cannot be evaluated get rank `null` (owner decision R-1, 2026-10-31) |
 | `REC-SELECT-01` | Recommendation: the highest-ranked compliant candidate, or `null` if no ranked candidate is compliant |
 
 ### 10.8 Compliance Engine (FR-CMP) and GDP demonstration pack v2 (FR-GDP)
@@ -823,7 +827,7 @@ Input schema for `transport_disruption`. Accepted bases for required inputs: `us
 | FR-CMP-05 | M | Re-evaluate compliance in every run, so that changes to timelines, temperatures, carriers, or nodes change rule results. |
 | FR-GDP-01 | M | Implement `gdp_cold_chain_demo` **v2** with the nine rules listed in `CLAUDE.md` §6: the original eight plus `GDP-TEMP-04`. For transport alternatives, the rules are evaluated as defined in the table below. For supply options, they are evaluated from the option's compliance attributes. |
 | FR-GDP-02 | M | Evaluate every rule for every candidate and return every result as `{rule_id, passed, reason}`. Never stop at the first failure. |
-| FR-GDP-03 | M | Mark a candidate `compliant = true` only if every applicable rule passes. |
+| FR-GDP-03 | M | Mark a candidate `compliant = true` only if every applicable rule passes. Traces cite this aggregate rule as `CMP-AGG-01`, version `compliance_engine_version` (`compliance-engine-v1`): it is the engine's rule, not a rule pack's (owner decisions G-1 and G-1v, 2026-10-31). |
 | FR-GDP-04 | M | Treat any missing or null input a rule needs, including unknown TCU usage hours, as a failure with reason `insufficient_data`. |
 | FR-GDP-05 | M | Load rule thresholds (e.g., the 2–8 °C product range and the qualified-partner list) from a versioned config file, and return `rule_set_version` with every evaluation. |
 | FR-GDP-06 | M | Expose no parameter, flag, or environment variable that disables, skips, or overrides rules. |
@@ -1475,7 +1479,7 @@ The MVP is accepted when every criterion in §15.1 to §15.5 passes with automat
 | AC-39 | **Given** a variant edited several times, **when** it is reset to baseline, **then** its new run's outputs and `dossier_version` equal the baseline run's. | FR-WS-06 |
 | AC-41 | **Given** TF-1 V1 and V2, **when** they are compared, **then** the comparison shows the closure-duration input difference, SUEZ's T, *A*, and unmet differences, the rank swap, identical recommendations, and differing `dossier_version` values. | FR-WS-07 |
 | AC-42 | **Given** the control catalog for TF-1 and for the insulin fixture, **then**: every enabled control declares at least one dependent output; for each enabled control, a test changes it and observes a change in at least one declared dependent output in a case where the model says it should; tariff and exchange-rate controls are disabled with labels and rejected by the API; capacity controls are disabled, and rejected by the API, for elements without a capacity-delay table; weather controls are disabled, and rejected by the API, for elements with no weather-delay table (e.g., PORT-D); and the weather control for SEG-EURASIA-RAIL is enabled (AC-35). | FR-WS-11, FR-WS-12, FR-TTC-05, NFR-20 |
-| AC-43 | **Given** the TF-1 V1 recommendation, **when** its trace is requested, **then** it links to every candidate's ranking-key values, rule results, TT and TC rule IDs, and every supporting input with its basis. Every number in the dossier resolves to a trace entry. | FR-TRC-01 to 05 |
+| AC-43 | **Given** the TF-1 V1 recommendation, **when** its trace is requested, **then** it links to every candidate's ranking-key values, rule results, TT and TC rule IDs, and every supporting input with its basis. Every calculated number in the dossier resolves to a trace entry; a number that repeats a direct input resolves to that input's fact, quote, or profile reference (owner decision AC-1, 2026-10-31). | FR-TRC-01 to 05 |
 | AC-44 | **Given** TF-1, **when** 100 consecutive single-input edits are applied, **then** the 95th-percentile time for an edit to return its completed run is within 500 ms. | NFR-18 |
 | AC-45 | **Given** the default configuration, **then** no TTCE output is labelled live, every TTCE output's supporting inputs have only `simulated`, `user_provided`, `assumption`, or evidence bases, and the UI shows SIMULATED ESTIMATE on every TF-1 estimate. | NFR-07, NFR-14, §9.8 |
 
@@ -1545,7 +1549,10 @@ The MVP is accepted when every criterion in §15.1 to §15.5 passes with automat
 | Documentation consistency pass: references to `CLAUDE.md` sections updated to its current numbering; §17.3 now records the completed synchronization. | Keep the two documents aligned. | None. No requirement or expected value changed. |
 | Representation of unknown and absent values: the owner approved the `TracedValue` structure (AGENT_CONTRACTS.md §1.3, P-05), recorded in §7.1 and `CLAUDE.md` §8.1. Closes AGENT_CONTRACTS.md C-06. | One representation that separates "unknown" from "does not occur". | None. No calculation or expected value changed. |
 | Rule IDs for traces: Stock-out Clock `CLK-01` to `CLK-08` (§8.3, `clock-v1`) and Recovery Planner `REC-RANK-01` to `REC-RANK-06` and `REC-SELECT-01` (§10.7, `recovery-planner-v1`, added to ARCH-09 and the run versions). Candidate IDs compare by Unicode code point. Owner decisions, 2026-10-31; resolve AGENT_CONTRACTS.md C-08 and C-11 and confirm P-27. | FR-TRC-01 and FR-TRC-02 need a rule ID for every output and for the selection rule. | None. No formula, ranking rule, golden value, or acceptance criterion changed. |
-| Source assignment (§7.1): direct vs. propagated source, complete data dependencies, configuration excluded, `trace_workflow` for workflow-only records, two kinds of unknown. Claim provenance and complete transitive references (§7.7). AC-11 amended for `trace_workflow`. Owner decisions, 2026-10-31; resolve AGENT_CONTRACTS.md C-10 and P-51. | Every record needs a truthful `source`, and every claim a consistent, complete provenance. | AC-11 amended. FR-UI-14 unchanged. No formula, ranking rule, or golden value changed. |
+| Source assignment (§7.1): direct vs. propagated source, complete data dependencies, configuration excluded, `trace_workflow` for workflow-only records, two kinds of unknown (D-E2 open; M2–M5 finding recorded). Claim provenance and complete transitive references (§7.7). AC-11 amended for `trace_workflow`. Owner decisions, 2026-10-31; resolve AGENT_CONTRACTS.md C-10 and P-51. | Every record needs a truthful `source`, and every claim a consistent, complete provenance. | AC-11 amended. FR-UI-14 unchanged. No formula, ranking rule, or golden value changed. |
+| Output references and record paths are RFC 6901 JSON Pointers (§7.1; AGENT_CONTRACTS.md P-07). | Dot paths were ambiguous for IDs containing dots. | None. No calculation or expected value changed. |
+| Derived-fact traces (owner decision, 2026-10-31): `SEN-DER-01` (FR-SEN-11), owned by the Scenario Interpreter, version `interpreter_derivation_version` = `sen-derivation-v1` (added to ARCH-09); traced at `/derived_inputs/<input name>` in the run outputs. | A derived fact used in a dossier claim needs a derivation trace (FR-DOS-02, FR-TRC-01). | None. No derivation, calculation, or expected value changed. |
+| Traces and run outputs (owner decisions, 2026-10-31): one authoritative run trace; trace IDs derived from output pointers; run-output collections keyed by ID where membership varies; `REC-RANK-07` (rank assignment, §10.7), `CMP-AGG-01` (FR-GDP-03), and `ttce-quote-v1` (§9.6) with `compliance_engine_version` added to ARCH-09; AC-43 distinguishes calculated numbers from direct inputs. | Stable, reproducible pointers and trace IDs for every output; one owner and version for every rule. | AC-43 clarified. No calculation, ranking, or expected value changed. |
 
 **Unchanged:** inventory conventions and golden values (§8, §11.1, EC-CLK-01 to EC-CLK-16), insulin options and ranking, approval, audit, and provenance safety rules, demo authentication, and SAP integration boundaries.
 

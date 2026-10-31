@@ -2,12 +2,10 @@
 
 Pure: no I/O, clock reads, or randomness. Integers only.
 
-Only the numerical kernel is implemented. The contract-facing
-`project_inventory(ClockRequest, TraceBuilder) -> InventoryImpact` is not:
-its TracedValue outputs need a `source` assignment for TRACE-computed values
-(C-10) and Clock rule IDs for their trace entries (C-08). Until then the
-kernel's result is a private structure that must not be serialized,
+The kernel's result is a private structure that must not be serialized,
 persisted, or passed across a component boundary (Technical Design §5.3).
+The contract-facing path is `app.engines.stockout.boundary`: `run_clock_request`,
+the trace drafts of `app.engines.stockout.trace`, and `inventory_impact`.
 
 A `None` day in the result means the event does not occur in the horizon,
 or the horizon is empty (`horizon_empty`); `days_of_cover` is `None` only

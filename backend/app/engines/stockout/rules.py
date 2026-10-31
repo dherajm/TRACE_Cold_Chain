@@ -6,8 +6,10 @@ any formula. They are distinct from the EC-CLK-nn edge-case test IDs.
 CLK rule (P-08 value for the clock, owner-approved).
 """
 
+from app.models.versions import RuleTable
+
 CLOCK_CONVENTIONS_VERSION = "clock-v1"
-CLOCK_RULE_VERSION = CLOCK_CONVENTIONS_VERSION
+CLOCK_RULE_VERSION = CLOCK_CONVENTIONS_VERSION  # the same version, never a separate literal (CLK-V)
 
 CLK_01 = "CLK-01"  # daily inventory projection and horizon roll-forward
 CLK_02 = "CLK-02"  # days of cover
@@ -36,3 +38,6 @@ CLOCK_RULE_OUTPUTS: dict[str, tuple[str, ...]] = {
         "maintains_safety_stock",
     ),
 }
+
+# Registry table (REG-1): every CLK rule carries `clock_conventions_version`.
+CLOCK_RULE_TABLE = RuleTable(owner="clock", version=CLOCK_CONVENTIONS_VERSION, rule_ids=list(CLOCK_RULE_IDS))

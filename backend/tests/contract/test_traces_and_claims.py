@@ -14,7 +14,11 @@ from pydantic import ValidationError
 from app.dossier.canonical import canonical_json
 from app.models.common import Basis, Source
 from app.models.dossier import ClaimReferences, MaterialClaim
-from app.models.traces import TraceEntry
+from app.models.traces import TraceEntry, trace_id_for
+
+
+def tid(name: str) -> str:
+    return trace_id_for(f"/{name}")
 
 
 def si(kind: str, ref_id: str, basis: str, value: Any = 1, path: str | None = None) -> dict[str, Any]:
@@ -52,7 +56,8 @@ def from_value(value: dict[str, Any], references: dict[str, Any], **overrides: A
 
 
 def entry(**overrides: Any) -> dict[str, Any]:
-    return {"trace_id": "tr-1", "source": "user_input", "output_ref": "baseline_impact.stockout_day",
+    return {"trace_id": trace_id_for("/baseline_impact/stockout_day"), "source": "user_input",
+            "output_ref": "/baseline_impact/stockout_day",
             "rule_id": "CLK-04", "rule_version": "clock-v1",
             "inputs": [si("fact", "f-demand", "user_provided", 420)], "intermediate_values": {"first_unmet_day": 11},
             **overrides}
@@ -104,30 +109,30 @@ def test_example_1_user_provided_value() -> None:
 
 def test_example_2_derived_from_several_user_inputs() -> None:
     inputs = [si("fact", f, "user_provided") for f in ("f-arrival", "f-demand", "f-opening", "f-safety")]
-    value = traced(11, "derived", "user_input", inputs, trace_id="tr-21")
+    value = traced(11, "derived", "user_input", inputs, trace_id=tid("tr-21"))
     c = MaterialClaim.model_validate(from_value(
-        value, refs(facts=["f-arrival", "f-demand", "f-opening", "f-safety"], traces=["tr-21"]), text="Stock-out day: Day 11"))
+        value, refs(facts=["f-arrival", "f-demand", "f-opening", "f-safety"], traces=[tid("tr-21")]), text="Stock-out day: Day 11"))
     assert c.source == Source.USER_INPUT and c.value is not None and c.value.basis_summary == {Basis.USER_PROVIDED: 4}
 
 
 def test_example_3_derived_from_simulated_and_user_inputs_is_simulated() -> None:
-    inputs = [si("profile_parameter", "leg-1", "simulated", 72, "legs.1.travel_hours"), si("fact", "f-ready", "user_provided", 1)]
-    value = traced(5, "derived", "simulated", inputs, trace_id="tr-tt09")
-    c = MaterialClaim.model_validate(from_value(value, refs(facts=["f-ready"], traces=["tr-tt09"]), text="Arrival day: Day 5"))
+    inputs = [si("profile_parameter", "leg-1", "simulated", 72, "/legs/0/travel_hours"), si("fact", "f-ready", "user_provided", 1)]
+    value = traced(5, "derived", "simulated", inputs, trace_id=tid("tr-tt09"))
+    c = MaterialClaim.model_validate(from_value(value, refs(facts=["f-ready"], traces=[tid("tr-tt09")]), text="Arrival day: Day 5"))
     assert c.source == Source.SIMULATED
 
 
 def test_example_4_claim_without_value_keeps_its_own_provenance() -> None:
     c = MaterialClaim.model_validate(claim(
-        section=5, kind="compliance result", text="Candidate passes GDP-TEMP-01", value=None, basis="derived",
-        source="simulated", supporting_inputs=[si("profile_parameter", "tcu-1", "simulated", "2-8", "validated_range")],
-        references=refs(traces=["tr-gdp-01"])))
-    assert c.value is None and c.references.trace_ids == ["tr-gdp-01"]
+        section=5, kind="compliance_result", text="Candidate passes GDP-TEMP-01", value=None, basis="derived",
+        source="simulated", supporting_inputs=[si("profile_parameter", "tcu-1", "simulated", "2-8", "/validated_range")],
+        references=refs(traces=[tid("tr-gdp-01")])))
+    assert c.value is None and c.references.trace_ids == [tid("tr-gdp-01")]
 
 
 def test_example_5_contradictory_provenance_is_rejected() -> None:
-    value = traced(420, "derived", "simulated", [si("profile_parameter", "p-1", "simulated")], trace_id="tr-33")
-    bad = from_value(value, refs(traces=["tr-33"]))
+    value = traced(420, "derived", "simulated", [si("profile_parameter", "p-1", "simulated")], trace_id=tid("tr-33"))
+    bad = from_value(value, refs(traces=[tid("tr-33")]))
     bad.update(basis="user_provided", source="user_input", supporting_inputs=[])
     with pytest.raises(ValidationError, match="the value's basis"):
         MaterialClaim.model_validate(bad)
@@ -135,14 +140,14 @@ def test_example_5_contradictory_provenance_is_rejected() -> None:
 
 def test_example_6_composite_statement_as_atomic_claims() -> None:
     # "Arrives on Day 5 at a total cost of 1,367,500 EUR cents": two claims, each with its own provenance.
-    arrival = traced(5, "derived", "simulated", [si("profile_parameter", "leg-1", "simulated")], trace_id="tr-tt09")
-    cost = traced(1367500, "derived", "simulated", [si("profile_parameter", "rate-1", "simulated")], trace_id="tr-tc05")
+    arrival = traced(5, "derived", "simulated", [si("profile_parameter", "leg-1", "simulated")], trace_id=tid("tr-tt09"))
+    cost = traced(1367500, "derived", "simulated", [si("profile_parameter", "rate-1", "simulated")], trace_id=tid("tr-tc05"))
     claims = [
-        MaterialClaim.model_validate(from_value(arrival, refs(traces=["tr-tt09"]), claim_id="clm-a", text="Arrival day: Day 5")),
-        MaterialClaim.model_validate(from_value(cost, refs(traces=["tr-tc05"]), claim_id="clm-b", section=4, kind="cost",
+        MaterialClaim.model_validate(from_value(arrival, refs(traces=[tid("tr-tt09")]), claim_id="clm-a", text="Arrival day: Day 5")),
+        MaterialClaim.model_validate(from_value(cost, refs(traces=[tid("tr-tc05")]), claim_id="clm-b", section=4, kind="cost",
                                                 text="Total cost: 1,367,500 EUR cents")),
     ]
-    assert [c.references.trace_ids for c in claims] == [["tr-tt09"], ["tr-tc05"]]
+    assert [c.references.trace_ids for c in claims] == [[tid("tr-tt09")], [tid("tr-tc05")]]
 
 
 # --- MaterialClaim: other rules -----------------------------------------------------
@@ -150,8 +155,8 @@ def test_example_6_composite_statement_as_atomic_claims() -> None:
 
 @pytest.mark.parametrize(("field", "wrong"), [("basis", "simulated"), ("source", "user_input"), ("supporting_inputs", [])])
 def test_claim_with_value_must_match_each_provenance_field(field: str, wrong: Any) -> None:
-    value = traced(5, "derived", "simulated", [si("profile_parameter", "leg-1", "simulated")], trace_id="tr-1")
-    data = from_value(value, refs(traces=["tr-1"]))
+    value = traced(5, "derived", "simulated", [si("profile_parameter", "leg-1", "simulated")], trace_id=tid("tr-1"))
+    data = from_value(value, refs(traces=[tid("tr-1")]))
     data[field] = wrong
     with pytest.raises(ValidationError):
         MaterialClaim.model_validate(data)
@@ -159,8 +164,8 @@ def test_claim_with_value_must_match_each_provenance_field(field: str, wrong: An
 
 def test_supporting_inputs_must_be_identical_including_order() -> None:
     inputs = [si("fact", "f-a", "user_provided"), si("fact", "f-b", "user_provided")]
-    value = traced(3, "derived", "user_input", inputs, trace_id="tr-1")
-    data = from_value(value, refs(facts=["f-a", "f-b"], traces=["tr-1"]))
+    value = traced(3, "derived", "user_input", inputs, trace_id=tid("tr-1"))
+    data = from_value(value, refs(facts=["f-a", "f-b"], traces=[tid("tr-1")]))
     data["supporting_inputs"] = list(reversed(inputs))
     with pytest.raises(ValidationError, match="supporting_inputs"):
         MaterialClaim.model_validate(data)
@@ -176,13 +181,13 @@ def test_unknown_value_makes_the_claim_unknown() -> None:
 
 
 def test_value_trace_must_be_referenced() -> None:
-    value = traced(5, "derived", "simulated", [si("profile_parameter", "leg-1", "simulated")], trace_id="tr-1")
+    value = traced(5, "derived", "simulated", [si("profile_parameter", "leg-1", "simulated")], trace_id=tid("tr-1"))
     with pytest.raises(ValidationError, match="value's trace entry"):
-        MaterialClaim.model_validate(from_value(value, refs(traces=["tr-2"])))
+        MaterialClaim.model_validate(from_value(value, refs(traces=[tid("tr-2")])))
 
 
 def test_derived_claim_without_value_needs_inputs_and_traces() -> None:
-    base = claim(value=None, basis="derived", source="simulated", references=refs(traces=["tr-1"]))
+    base = claim(value=None, basis="derived", source="simulated", references=refs(traces=[tid("tr-1")]))
     with pytest.raises(ValidationError, match="needs supporting_inputs"):
         MaterialClaim.model_validate({**base, "supporting_inputs": []})
     with pytest.raises(ValidationError):
@@ -192,17 +197,19 @@ def test_derived_claim_without_value_needs_inputs_and_traces() -> None:
 
 def test_direct_fact_evidence_and_quote_inputs_must_be_referenced() -> None:
     inputs = [si("fact", "f-a", "user_provided"), si("evidence", "ev-1", "unverified_evidence"), si("quote", "q-1", "user_provided")]
-    value = traced(9, "derived", "user_input", inputs, trace_id="tr-1")
-    assert MaterialClaim.model_validate(from_value(value, refs(["f-a"], ["ev-1"], ["q-1"], ["tr-1"])))
+    value = traced(9, "derived", "user_input", inputs, trace_id=tid("tr-1"))
+    assert MaterialClaim.model_validate(from_value(value, refs(["f-a"], ["ev-1"], ["q-1"], [tid("tr-1")])))
     with pytest.raises(ValidationError, match="evidence 'ev-1' is an input but not referenced"):
-        MaterialClaim.model_validate(from_value(value, refs(["f-a"], [], ["q-1"], ["tr-1"])))
+        MaterialClaim.model_validate(from_value(value, refs(["f-a"], [], ["q-1"], [tid("tr-1")])))
 
 
-@pytest.mark.parametrize("trace_ids", [["tr-2", "tr-1"], ["tr-1", "tr-1"], ["b", "B"]])
+@pytest.mark.parametrize("trace_ids", [sorted([tid("1"), tid("2")], reverse=True), [tid("1"), tid("1")],
+                                       sorted([tid("a"), tid("b"), tid("c")], reverse=True)])
 def test_reference_lists_are_code_point_sorted_and_unique(trace_ids: list[str]) -> None:
     with pytest.raises(ValidationError, match="Unicode code-point order"):
         ClaimReferences.model_validate(refs(traces=trace_ids))
-    assert ClaimReferences.model_validate(refs(traces=["B", "a", "b", "é"])).trace_ids == ["B", "a", "b", "é"]
+    ordered = sorted(tid(name) for name in ("B", "a", "b", "é"))
+    assert ClaimReferences.model_validate(refs(traces=ordered)).trace_ids == ordered
 
 
 def test_claim_needs_at_least_one_reference() -> None:
@@ -227,8 +234,29 @@ def test_claim_rejects_trace_workflow_and_blank_text() -> None:
 
 
 def test_claim_round_trips_through_canonical_json() -> None:
-    value = traced(5, "derived", "simulated", [si("profile_parameter", "leg-1", "simulated")], trace_id="tr-1")
-    c = MaterialClaim.model_validate(from_value(value, refs(traces=["tr-1"])))
+    value = traced(5, "derived", "simulated", [si("profile_parameter", "leg-1", "simulated")], trace_id=tid("tr-1"))
+    c = MaterialClaim.model_validate(from_value(value, refs(traces=[tid("tr-1")])))
     dumped = c.model_dump(mode="json")
     assert MaterialClaim.model_validate(dumped) == c
     assert canonical_json(dumped) == canonical_json(MaterialClaim.model_validate(dumped).model_dump(mode="json"))
+
+
+# --- P-40: claim kinds are exactly the spec §7.7 list -----------------------------
+
+SPEC_KINDS = ["number", "date", "time", "quantity", "cost", "duration", "compliance_result", "external_event_statement"]
+
+
+@pytest.mark.parametrize("kind", SPEC_KINDS)
+def test_every_spec_claim_kind_is_accepted(kind: str) -> None:
+    value = traced(4000, "user_provided", "user_input", [])
+    assert MaterialClaim.model_validate(from_value(value, refs(facts=["f-opening"]), kind=kind)).kind == kind
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["", "Quantity", "compliance result", "external event", "rationale", "percentage", "estimate", None, 3],
+)
+def test_other_claim_kinds_are_rejected(kind: Any) -> None:
+    value = traced(4000, "user_provided", "user_input", [])
+    with pytest.raises(ValidationError):
+        MaterialClaim.model_validate(from_value(value, refs(facts=["f-opening"]), kind=kind))

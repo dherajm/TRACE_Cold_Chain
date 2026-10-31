@@ -10,10 +10,9 @@ and only the Compliance Engine (M5) reads them.
 """
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
-from app.engines.ttce.estimate import _Estimate
-from app.models.common import Basis, OptionType
+from app.models.common import Basis, EstimateStatus, OptionType
 
 Unknown = Literal["unknown"]
 UNKNOWN: Unknown = "unknown"
@@ -28,6 +27,32 @@ class PlannerContractViolation(ValueError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+class _CostTotal(Protocol):
+    @property
+    def total(self) -> int | None: ...
+    @property
+    def currency(self) -> str | None: ...
+    @property
+    def total_basis(self) -> Basis: ...
+
+
+class _TransportEstimateLike(Protocol):
+    """The TTCE estimate fields the Planner reads: the kernel's `_Estimate`, or a view of a contract estimate."""
+
+    @property
+    def profile_id(self) -> str: ...
+    @property
+    def status(self) -> EstimateStatus: ...
+    @property
+    def status_reason(self) -> str | None: ...
+    @property
+    def is_current_plan(self) -> bool: ...
+    @property
+    def arrival_day(self) -> int | None: ...
+    @property
+    def cost(self) -> _CostTotal | None: ...
 
 
 @dataclass(frozen=True)
@@ -48,5 +73,5 @@ class _PlannerRequest:
     daily_demand: int
     safety_stock: int
     scheduled_receipts: tuple[tuple[int, int], ...]  # (day, quantity); may be empty
-    transport_estimates: tuple[_Estimate, ...]  # from the TTCE
+    transport_estimates: tuple[_TransportEstimateLike, ...]  # from the TTCE
     supply_options: tuple[_SupplyOption, ...]  # from the user or the adapter only

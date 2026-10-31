@@ -5,6 +5,7 @@ No floating-point types are used for quantities, money, time, or temperature
 strings are rejected rather than coerced.
 """
 
+import re
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Annotated, NewType, TypeAlias
@@ -201,6 +202,19 @@ class CandidateKind(StrEnum):
     SUPPLY_OPTION = "supply_option"
 
 
+class ClaimKind(StrEnum):
+    """Material-claim kinds: exactly the list in spec §7.7 (P-40, resolved 2026-10-31)."""
+
+    NUMBER = "number"
+    DATE = "date"
+    TIME = "time"
+    QUANTITY = "quantity"
+    COST = "cost"
+    DURATION = "duration"
+    COMPLIANCE_RESULT = "compliance_result"
+    EXTERNAL_EVENT_STATEMENT = "external_event_statement"  # spec: "statement about an external event"
+
+
 class Role(StrEnum):
     PLANNER = "planner"
     APPROVER = "approver"
@@ -231,12 +245,50 @@ class Money(ContractModel):
 
 
 # Opaque, server-generated record ID (architecture ADR-25). Used for every record
-# ID except scenario_id and decision_id.
+# ID except scenario_id, decision_id, and trace IDs.
 Id = NewType("Id", str)
+
+# Trace entry ID (T-1, TID-1; owner decision 2026-10-31): "rt-" plus the first 32 hex digits of
+# SHA-256 of the entry's UTF-8 output_ref (`app.models.traces.trace_id_for`). Deliberately derived
+# from content, unlike `Id` (an ADR-25 exception): identical runs give identical IDs, so dossier
+# claims that reference them hash identically (ADR-09B, AC-39). Unique only within one run's trace;
+# outside it, a trace entry is addressed by (run_id, trace_id).
+TRACE_ID_PATTERN = r"^rt-[0-9a-f]{32}$"
+TraceId = Annotated[str, Field(pattern=TRACE_ID_PATTERN)]
+
+# Key of a keyed RunOutputs collection; it equals the member's own ID (L-1, owner decision 2026-10-31).
+Key = Annotated[str, Field(min_length=1)]
 
 # Client-supplied scenario_id idempotency key, also the decision_id (spec §7.2, §7.8).
 # Not an Id: the client chooses it. Format constraints are P-46 (open).
 ClientScenarioKey = NewType("ClientScenarioKey", str)
+
+
+def json_pointer(*tokens: str) -> str:
+    """Build an RFC 6901 JSON Pointer from reference tokens (P-07): `~` -> `~0`, then `/` -> `~1`."""
+    if not tokens:
+        raise ValueError("an output reference needs at least one token; the root pointer is not used")
+    return "".join("/" + token.replace("~", "~0").replace("/", "~1") for token in tokens)
+
+
+def parse_json_pointer(pointer: str) -> tuple[str, ...]:
+    """Split an RFC 6901 JSON Pointer into unescaped reference tokens: `~1` -> `/`, then `~0` -> `~`."""
+    _check_json_pointer(pointer)
+    return tuple(token.replace("~1", "/").replace("~0", "~") for token in pointer[1:].split("/"))
+
+
+def _check_json_pointer(pointer: str) -> str:
+    if not pointer.startswith("/"):
+        raise ValueError("must be an RFC 6901 JSON Pointer starting with '/'; the root pointer '' is not used")
+    if re.search(r"~(?![01])", pointer):
+        raise ValueError("'~' must be escaped as '~0' (and '/' inside a token as '~1')")
+    return pointer
+
+
+# P-07 (owner decision, 2026-10-31): output references and record paths are RFC 6901 JSON
+# Pointers into the JSON form of the referenced document. Array positions are 0-based, as
+# RFC 6901 defines; a leg's 1-based `leg_index` (P-19) is a field value, never an array position.
+JsonPointer = Annotated[str, AfterValidator(_check_json_pointer)]
 
 
 def _check_utc_timestamp(value: str) -> str:

@@ -169,7 +169,7 @@ Calculation traces cite these IDs, each with rule version `clock-v1` (owner deci
 
 ## 4. Transit-Time and Cost Engine (spec §9)
 
-The TTCE is deterministic and versioned (`ttce-time-v1`, `ttce-cost-v1`). Its outputs are `derived` estimates that list their supporting inputs and bases. Rule IDs appear in calculation traces.
+The TTCE is deterministic and versioned (`ttce-time-v1`, `ttce-cost-v1`, and `ttce-quote-v1` for the quote rules TQ-01 to TQ-03). Its outputs are `derived` estimates that list their supporting inputs and bases. Rule IDs appear in calculation traces.
 
 ### 4.1 Transport modes and data (spec §4.5, §9.8)
 
@@ -238,7 +238,7 @@ Weather and capacity change transit **only** through TT-02, TT-03, and TT-06, wi
 - **Always listed as "not modelled":** duties and tariffs, taxes, insurance, demurrage and detention, storage during waits, volumetric and minimum chargeable weight, and currency conversion.
 - **Across alternatives:** costs are compared only when they share one currency. Otherwise, cost is treated as unknown for ranking, with a note. TRACE never converts currencies.
 - **Estimate status:** `estimated`, `cost_unknown`, `transit_unknown`, `unavailable`, or `excluded`. Only candidates with a known arrival are ranked.
-- **Quotes:**
+- **Quotes** (`ttce-quote-v1`; they change both cost and transit, so they carry their own version; owner decision V-1a, 2026-10-31):
   - **TQ-01:** a valid user-provided quote replaces modelled cost, and also transit if it includes transit hours. TT rules are then not applied to that alternative.
   - **TQ-02:** an expired quote is not used and is flagged.
   - **TQ-03:** a quote with unknown validity is used and listed as an uncertainty.
@@ -285,6 +285,7 @@ Every dossier that uses the TTCE states these limitations.
 | `REC-RANK-04` | Earlier arrival day |
 | `REC-RANK-05` | Lower cost; `unknown` after every known cost |
 | `REC-RANK-06` | Candidate ID ascending, by Unicode code point |
+| `REC-RANK-07` | Rank assignment: evaluable candidates get 1-based ranks in the lexicographic order of `REC-RANK-01` to `REC-RANK-06`; candidates that cannot be evaluated get rank `null` (owner decision R-1, 2026-10-31) |
 | `REC-SELECT-01` | Recommendation: the highest-ranked compliant candidate, or `null` if no ranked candidate is compliant |
 
 ---
@@ -310,9 +311,10 @@ Supply options are evaluated from their compliance attributes against the same n
 Rules:
 
 - Evaluate **all** rules for **every** candidate, in **every** run, and record every result.
-- A candidate is compliant only if every applicable rule passes.
+- A candidate is compliant only if every applicable rule passes. Traces cite this aggregate rule as `CMP-AGG-01`, version `compliance_engine_version` (`compliance-engine-v1`), because it is the engine's rule, not a rule pack's (owner decisions G-1 and G-1v, 2026-10-31). GDP rule trace entries carry the pack's `rule_pack_version` and list the thresholds they applied as `config` inputs identified by `rule_set_version`; the two versions are distinct and both recorded (C-09, owner decision 2026-10-31).
 - Missing data, including unknown TCU usage hours, is a **fail** with reason `insufficient_data`, never a pass.
 - The rule-pack version is recorded in every run, dossier, and audit entry.
+- The `gdp_cold_chain_demo` v2 thresholds are illustrative model assumptions, not verified regulatory requirements: traces list each threshold read as a `config` input (id `rule_set_version`, its path, the value read) with basis `assumption`, excluded from source propagation. This basis is approved for this pack only; it is not a convention for other packs (owner decision 2026-10-31).
 - These rules are a hackathon demonstration aligned with the intent of the EU GDP guidelines. They are **not** validated regulatory logic. Any real deployment needs review by a qualified Responsible Person / QA. Say this in the README and UI.
 
 ---
@@ -430,12 +432,12 @@ Every fact, input value, estimate, and material dossier claim carries a `basis`:
 | `unknown` | Not available. Shown as "Unknown", never estimated. |
 
 - **`source`** is the originating system: `simulated`, `user_input`, `sap_hana_cloud`, `sap_genai_hub`, or `trace_workflow`. In the MVP, only `simulated`, `user_input`, and `trace_workflow` occur. `sap_genai_hub` appears only for LLM text, and only once that integration is verified and enabled.
-- **Source assignment** (spec §7.1; C-10 resolved 2026-10-31):
+- **Source assignment** (spec §7.1; C-10 decided 2026-10-31; D-E2 open):
   - *Direct source:* data entering TRACE keeps the source of the system it came from; a simulated fixture stays `simulated` whatever the intake path.
   - *Propagated source:* every derived value and every computed or assembled record, including `Scenario`, `Workspace`, and `Variant`, is `simulated` if any supporting input is `simulated`, `user_input` if all are `user_input`.
   - `supporting_inputs` lists every data value the applied rules read; configuration is excluded from propagation.
   - `trace_workflow` only on workflow-only records with no data lineage (template-only clarification questions, the decision record, pure state-transition audit entries); never on values, facts, estimates, claims, or trace entries. It never triggers the SIMULATED DATA badge.
-  - Unknown from an evaluated input lists that input; unknown from absent information names what is missing.
+  - Unknown from an evaluated input lists that input; unknown from absent information names what is missing. D-E2 is open: every inspected M2–M5 unknown reads at least one data input, but that is not yet a guarantee; revisit when the M8 analyzer exists. `propagate_source` fails closed on an empty set.
   - SAP source precedence and LLM-proposed facts stay open.
 - **Basis summary:** derived outputs show which bases appear among their supporting inputs. Any output with a simulated supporting input is labelled SIMULATED ESTIMATE.
 - **Unknown versus absent values (decision P-05, approved):** outputs use the `TracedValue` structure in `docs/AGENT_CONTRACTS.md` §1.3. An unknown value has `basis = "unknown"`, a `null` value, and a required reason, and is never estimated. A `null` with any other basis is allowed only where spec §8.1 or §9.5 permits it, and states its `null_meaning` (`does_not_occur`, `unbounded`, `empty_horizon`, `not_needed`, or `not_applicable`). This does not change any convention in §3.
@@ -456,7 +458,15 @@ Every fact, input value, estimate, and material dossier claim carries a `basis`:
 - Every run stores a trace. For every output value, it records the formula or rule ID and version, the input references (fact, profile-parameter, quote, and evidence IDs) with their bases, and the intermediate values.
 - The recommendation trace links: run → candidate evaluations → ranking-key values → compliance results → selection rule.
 - A run fails validation if any output lacks a trace entry.
-- Each dossier material claim makes one atomic assertion; with a value, its `basis`, `source`, and `supporting_inputs` equal the value's. Its references are the complete transitive closure of upstream trace entries and of fact, evidence, and quote IDs, sorted by code point; unresolved dependencies and cycles fail validation (spec §7.7; P-51 resolved 2026-10-31).
+- Output references (`output_ref`, `changed_outputs`, `dependent_outputs`) and record paths are RFC 6901 JSON Pointers, e.g. `/alternatives/ALT-AIR/cost/total` (spec §7.1; P-07).
+- **Run outputs and trace (owner decisions, 2026-10-31; `docs/AGENT_CONTRACTS.md` §8.3, §10.4):**
+  - `Run.trace` is the only trace collection; engine results carry none.
+  - A trace ID is `rt-` plus 32 hex digits of SHA-256 of its `output_ref`: unique within one run, identical across runs for the same output. Outside a run, a trace entry is addressed by (`run_id`, `trace_id`).
+  - Collections whose membership depends on the inputs are keyed by the member's ID; fixed sequences are 0-based arrays. Presentation order is defined explicitly, never by JSON serialization.
+  - Every run-output value is traced (its own entry), an alias (an exact copy of a traced value), a direct input echo (its input reference, no entry), an intermediate value of an entry, or a placeholder for a value never computed (it names its cause). Everything else is metadata.
+  - Every rule ID has exactly one owner and version; one GDP rule pack per run.
+  - A derived fact (FR-SEN-11) is a calculated value: traced by `SEN-DER-01`, owner the Scenario Interpreter, version `interpreter_derivation_version` (`sen-derivation-v1`), at `/derived_inputs/<input name>`. Claims read it through that entry, never by its fact ID (owner decision 2026-10-31).
+- Each dossier material claim makes one atomic assertion of one of the spec §7.7 kinds (`number`, `date`, `time`, `quantity`, `cost`, `duration`, `compliance_result`, `external_event_statement`); with a value, its `basis`, `source`, and `supporting_inputs` equal the value's. Its references are the complete transitive closure of upstream trace entries and of fact, evidence, and quote IDs, sorted by code point; unresolved dependencies and cycles fail validation (spec §7.7; P-51 resolved 2026-10-31).
 - The UI shows a "Why?" panel for any displayed number.
 
 ---

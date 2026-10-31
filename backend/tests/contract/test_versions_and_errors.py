@@ -19,8 +19,11 @@ def version_set(**overrides: Any) -> dict[str, Any]:
         "analyzer_version": "va",
         "ttce_time_version": "vt",
         "ttce_cost_version": "vc",
+        "ttce_quote_version": "vq",
         "clock_conventions_version": "vk",
         "recovery_planner_version": "vr",
+        "compliance_engine_version": "ve",
+        "interpreter_derivation_version": "vi",
         "rule_packs": [{"rule_pack_id": "pack-a", "rule_pack_version": "vp", "rule_set_version": "vs"}],
         "dataset_version": "vd",
         **overrides,
@@ -84,6 +87,12 @@ def test_recovery_planner_version_is_a_required_field() -> None:
     del data["recovery_planner_version"]
     with pytest.raises(ValidationError):
         VersionSet.model_validate(data)
+
+
+@pytest.mark.parametrize("field", ["ttce_quote_version", "compliance_engine_version"])
+def test_v1a_and_g1v_versions_are_required_fields(field: str) -> None:
+    # Owner decisions V-1a and G-1v (2026-10-31): TQ rules and CMP-AGG-01 carry their own versions.
+    assert VersionSet.model_fields[field].is_required()
 
 
 def test_approved_component_versions_validate_in_a_version_set() -> None:

@@ -2,12 +2,9 @@
 
 Pure: no I/O, clock reads, or randomness. Integers only.
 
-Only the numerical kernel is implemented. The contract-facing
-`estimate_alternatives(TtceRequest, TraceBuilder) -> TtceResult` is not: its
-TracedValue outputs need a `source` assignment for TRACE-computed values
-(C-10). Until then the kernel's inputs and result are private structures that
-must not be serialized, persisted, or passed across a component boundary
-(Technical Design §5.3).
+The kernel's inputs and result are private structures that must not be
+serialized, persisted, or passed across a component boundary (Technical
+Design §5.3). The contract-facing path is `app.engines.ttce.boundary`.
 
 The orchestrator and workspace guarantee the preconditions (contracts §4.6),
 including the delay-table rules of FR-TTC-05, which return HTTP 422 at that
@@ -63,6 +60,7 @@ class _Estimate:
     cost: _CostBreakdown | None  # None when excluded
     not_modelled_notes: tuple[_NotModelledNote, ...]
     quote_usage: _QuoteUsage | None
+    transit_unknown_rule_id: str | None = None  # the walk step that made transit unknown (TT rules applied only)
 
 
 @dataclass(frozen=True)
@@ -172,6 +170,8 @@ def _check_preconditions(request: _TtceRequest) -> dict[str, _Element]:
     _require(set(request.excluded_profile_ids) <= set(profile_ids), "an excluded profile is not among the route profiles")
     _require(all(mode in ModeClass for mode in request.mode_selection), "mode_selection holds an unknown mode class")
 
+    disruption_ids = [disruption.disruption_id for disruption in request.disruptions]
+    _require(len(disruption_ids) == len(set(disruption_ids)), "duplicate disruption IDs")  # T-4c: they key adjustments
     for disruption in request.disruptions:
         where = f"disruption {disruption.disruption_id}"
         _require(disruption.element_id in elements, f"{where} references unknown element {disruption.element_id}")
@@ -302,6 +302,7 @@ def _estimate(profile: _RouteProfile, request: _TtceRequest, elements: dict[str,
         cost=cost,
         not_modelled_notes=notes,
         quote_usage=usage,
+        transit_unknown_rule_id=None if "transit" in replaced else timeline.unknown_rule_id,
     )
 
 

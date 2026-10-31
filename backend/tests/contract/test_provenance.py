@@ -12,6 +12,7 @@ import pytest
 from pydantic import StrictInt, ValidationError
 
 from app.models.common import Basis, ContractModel, Day, Source
+from app.models.traces import trace_id_for
 from app.models.provenance import (
     InputRef,
     InputValue,
@@ -52,7 +53,9 @@ def derived(source: Source, **overrides: Any) -> dict[str, Any]:
 
 
 def unknown(source: Source, **overrides: Any) -> dict[str, Any]:
-    defaults = {"value": None, "unknown_reason": "arrival day unknown"}
+    """U1: unknown because an evaluated input (here a closure duration) is unknown (D-E2)."""
+    closure = supporting("user_provided", value="unknown")
+    defaults = {"value": None, "unknown_reason": "arrival day unknown", "supporting_inputs": [closure]}
     return traced(**{**defaults, **overrides, "basis": "unknown", "source": source})
 
 
@@ -81,14 +84,27 @@ IV = InputValue[StrictInt]
 
 @pytest.mark.parametrize("kind", ["fact", "profile_parameter", "quote", "evidence", "run_output", "config"])
 def test_input_ref_accepts_documented_kinds(kind: str) -> None:
-    path = "alternatives.ALT-1.arrival_day" if kind == "run_output" else None
-    assert InputRef.model_validate(ref(kind=kind, path=path)).kind == kind
+    path = "/alternatives/ALT-1/arrival_day" if kind == "run_output" else None
+    ref_id = trace_id_for(path) if path is not None else "f-1"
+    assert InputRef.model_validate(ref(kind=kind, id=ref_id, path=path)).kind == kind
 
 
-@pytest.mark.parametrize("path", [None, "", "  "])
-def test_run_output_ref_requires_the_producing_output_ref_as_path(path: str | None) -> None:
+def test_run_output_ref_id_must_be_a_trace_id() -> None:
+    # TID-1: a run_output reference names its producer by trace ID ("rt-" and 32 hex digits).
+    with pytest.raises(ValidationError, match="must be a trace ID"):
+        InputRef.model_validate(ref(kind="run_output", id="f-1", path="/alternatives/ALT-1/arrival_day"))
+
+
+def test_run_output_ref_requires_the_producing_output_ref_as_path() -> None:
     # D-F: id is the producing trace entry's trace_id; path must equal its output_ref.
     with pytest.raises(ValidationError, match="run_output reference needs"):
+        InputRef.model_validate(ref(kind="run_output", path=None))
+
+
+@pytest.mark.parametrize("path", ["", "  ", "legs.0.travel_hours", "/a~2b", "/a~"])
+def test_ref_path_must_be_a_json_pointer(path: str) -> None:
+    # P-07: RFC 6901 JSON Pointer; the root pointer "" is not used (None means the whole record).
+    with pytest.raises(ValidationError, match="JSON Pointer|must be escaped"):
         InputRef.model_validate(ref(kind="run_output", path=path))
 
 
@@ -98,7 +114,7 @@ def test_input_ref_rejects_other_kinds() -> None:
 
 
 def test_input_ref_path_is_required_but_nullable() -> None:
-    assert InputRef.model_validate(ref(path="legs.1.travel_hours")).path == "legs.1.travel_hours"
+    assert InputRef.model_validate(ref(path="/legs/0/travel_hours")).path == "/legs/0/travel_hours"
     data = ref()
     del data["path"]
     with pytest.raises(ValidationError):
@@ -256,7 +272,14 @@ def test_derived_value_may_be_null_with_meaning(source: Source) -> None:
 
 
 def test_trace_id_is_accepted_when_given() -> None:
-    assert TV.model_validate(traced(trace_id="t-1")).trace_id == "t-1"
+    trace_id = trace_id_for("/baseline_impact/stockout_day")
+    assert TV.model_validate(traced(trace_id=trace_id)).trace_id == trace_id
+
+
+@pytest.mark.parametrize("trace_id", ["t-1", "rt-" + "0" * 31, "rt-" + "A" * 32, "tr-" + "0" * 32])
+def test_trace_id_must_have_the_trace_id_format(trace_id: str) -> None:
+    with pytest.raises(ValidationError):
+        TV.model_validate(traced(trace_id=trace_id))
 
 
 # --- Field-specific null_meaning restrictions (contracts §1.3 table) ---------
@@ -353,7 +376,8 @@ def test_derived_input_value_requires_supporting_inputs(source: Source) -> None:
 def test_ref_does_not_satisfy_supporting_inputs_for_derived() -> None:
     # contracts §1.3: `ref` identifies origin only and is not a substitute.
     with pytest.raises(ValidationError):
-        IV.model_validate(input_value(basis="derived", ref=ref(kind="run_output", path="arrival_day")))
+        IV.model_validate(input_value(basis="derived", ref=ref(kind="run_output", id=trace_id_for("/baseline_arrival"),
+                                                                path="/baseline_arrival")))
 
 
 def test_assumption_requires_assumption_kind() -> None:
@@ -414,7 +438,7 @@ def test_models_are_frozen(model: Any, data: dict[str, Any], field: str, new: An
 
 @pytest.mark.parametrize("source", ALL_SOURCES)
 def test_traced_value_round_trips_through_json(source: Source) -> None:
-    tv = TV.model_validate(derived(source, trace_id="t-9"))
+    tv = TV.model_validate(derived(source, trace_id=trace_id_for("/alternatives/ALT-1/arrival_day")))
     dumped = tv.model_dump(mode="json")
     assert json.loads(json.dumps(dumped)) == dumped
     assert dumped["basis"] == "derived"
@@ -446,3 +470,13 @@ def test_traced_value_rejects_trace_workflow() -> None:
 def test_input_value_rejects_trace_workflow() -> None:
     with pytest.raises(ValidationError, match="trace_workflow"):
         IV.model_validate(input_value(source="trace_workflow"))
+
+
+# --- D-E2 (open): no contract rule yet on unknowns without supporting inputs ----
+
+
+def test_unknown_from_absent_information_lists_the_inputs_read() -> None:
+    # U2: no travel time was supplied for the leg; the ready day and the leg's route data were read.
+    read = [supporting("user_provided", value=1), supporting("simulated", value={"from": "A", "to": "B"})]
+    tv = TV.model_validate(unknown(Source.SIMULATED, supporting_inputs=read, unknown_reason="missing travel time on leg 1"))
+    assert len(tv.supporting_inputs) == 2 and tv.value is None

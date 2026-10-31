@@ -6,13 +6,14 @@ Which `null_meaning`s a particular output field permits is declared where that
 field is defined, with `permitted_null_meanings(...)`.
 """
 
+import re
 from collections import Counter
 from collections.abc import Iterable
 from typing import Annotated, Any, Generic, Literal, Self, TypeVar, get_args
 
 from pydantic import AfterValidator, JsonValue, Strict, model_validator
 
-from app.models.common import AssumptionKind, Basis, ContractModel, Id, Source
+from app.models.common import TRACE_ID_PATTERN, AssumptionKind, Basis, ContractModel, Id, JsonPointer, Source, TraceId
 
 T = TypeVar("T")
 
@@ -50,13 +51,16 @@ def _require_supporting_inputs_if_derived(basis: Basis, supporting_inputs: list[
 class InputRef(ContractModel):
     kind: InputRefKind
     id: Id
-    path: str | None  # path syntax is P-07
+    path: JsonPointer | None  # RFC 6901 pointer into the referenced record (P-07)
 
     @model_validator(mode="after")
     def _run_output_needs_path(self) -> Self:
         # D-F: `id` is the producing trace entry's trace_id; `path` must equal its output_ref.
-        if self.kind == "run_output" and (self.path is None or not self.path.strip()):
-            raise ValueError("a run_output reference needs the producing entry's output_ref as its path")
+        if self.kind == "run_output":
+            if self.path is None:
+                raise ValueError("a run_output reference needs the producing entry's output_ref as its path")
+            if not re.fullmatch(TRACE_ID_PATTERN, self.id):
+                raise ValueError("a run_output reference's id must be a trace ID ('rt-' and 32 hex digits; TID-1)")
         return self
 
 
@@ -83,7 +87,7 @@ class TracedValue(ContractModel, Generic[T]):
     source: Source
     supporting_inputs: list[SupportingInput]
     basis_summary: dict[Basis, Annotated[int, Strict()]] | None = None  # required when basis is "derived"
-    trace_id: Id | None = None  # required for run outputs (FR-TRC-04); enforced where runs are built
+    trace_id: TraceId | None = None  # traced run outputs and aliases (FR-TRC-04); null for echoes and placeholders
     unknown_reason: str | None
 
     @model_validator(mode="after")
@@ -119,13 +123,14 @@ def propagate_source(contributing_sources: Iterable[Source | str]) -> Source:
 
     Pass the sources of the result's supporting inputs: every data value its
     rules read, excluding configuration. `simulated` if any is simulated;
-    `user_input` if all are user input. Raises ValueError for an empty set
-    (D-E2, open), for SAP sources (precedence undecided), and for
+    `user_input` if all are user input. Fails closed with ValueError for an
+    empty set (no source is ever invented; D-E2 is open until the M8 analyzer
+    paths are inspected), for SAP sources (precedence undecided), and for
     `trace_workflow`, which is never a data input.
     """
     sources = {Source(source) for source in contributing_sources}
     if not sources:
-        raise ValueError("no contributing inputs: the source of a result without a data origin is not decided (D-E2)")
+        raise ValueError("no contributing inputs: the source cannot be determined, and none is invented (D-E2 open)")
     if Source.TRACE_WORKFLOW in sources:
         raise ValueError("trace_workflow records are never data inputs")
     undecided = sources - {Source.SIMULATED, Source.USER_INPUT}

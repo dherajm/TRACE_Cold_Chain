@@ -1,10 +1,9 @@
 """Private TTCE kernel inputs (spec §7.6, §9.6; contracts §4.3).
 
-These mirror the contract inputs with plain values instead of `InputValue`
-wrappers, so the kernel can run before C-10 decides `source` for scenario
-inputs. Like the kernel's results, they must not be serialized, persisted, or
-passed across a component boundary (Technical Design §5.3). The contract-facing
-`estimate_alternatives(TtceRequest) -> TtceResult` waits for C-10.
+These mirror the contract inputs (`app.models.ttce_request`) with plain values
+instead of `InputValue` wrappers; `app.engines.ttce.boundary` converts one into
+the other. Like the kernel's results, they must not be serialized, persisted,
+or passed across a component boundary (Technical Design §5.3).
 
 The literal "unknown" marks an input the spec allows to be unknown (spec §7.6):
 a disruption's duration, a cost rate, a change fee, the shipment quantity or

@@ -56,7 +56,7 @@ INPUT_SCHEMA: tuple[InputSchemaField, ...] = (
     _field("ready_day", "day", "day", group=ROUTE_PLAN),
     _field("current_route_profile_id", "string", group=ROUTE_PLAN),
     _field("original_arrival_day", "day", "day"),
-    _field("delay_days", "integer", "days"),  # never defaulted
+    _field("delay_days", "integer", "day"),  # never defaulted
     _field("opening_inventory", "inventory_units", "inventory_units", required=True),
     _field("daily_demand", "inventory_units", "inventory_units_per_day", required=True),
     _field("safety_stock", "inventory_units", "inventory_units", required=True),

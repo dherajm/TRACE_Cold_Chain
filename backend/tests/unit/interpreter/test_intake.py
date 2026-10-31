@@ -79,12 +79,12 @@ def test_fr_sen_03_type_and_unit_errors_name_the_field(facts: dict[str, Any], fi
 
 
 def test_p11_assumption_markers_are_not_allowed_at_intake() -> None:
-    data = raw(structured_facts={**COMPLETE, **fact("delay_days", 6, "days", basis="assumption", rationale="guess")})
+    data = raw(structured_facts={**COMPLETE, **fact("delay_days", 6, "day", basis="assumption", rationale="guess")})
     assert error_fields(data) == {"structured_facts.delay_days": FIELD_INVALID}
 
 
 def test_p11_intake_facts_may_link_evidence() -> None:
-    s = scenario_of(interpret(raw(structured_facts={**COMPLETE, **fact("delay_days", 6, "days", evidence_ids=["EV-1"])})))
+    s = scenario_of(interpret(raw(structured_facts={**COMPLETE, **fact("delay_days", 6, "day", evidence_ids=["EV-1"])})))
     (delay,) = usable(s, "delay_days")
     assert delay.evidence_ids == ("EV-1",) and delay.basis == Basis.USER_PROVIDED
 
@@ -232,7 +232,7 @@ def test_partial_route_plan_leaves_the_group_missing() -> None:
 
 def test_fr_sen_11_new_arrival_day_is_derived() -> None:
     s = scenario_of(interpret(raw(structured_facts=without("new_arrival_day", **fact("original_arrival_day", 9, "day"),
-                                                            **fact("delay_days", 6, "days")))))
+                                                            **fact("delay_days", 6, "day")))))
     (arrival,) = usable(s, "new_arrival_day")
     parents = {f.fact_id: f.name for f in s.facts}
     assert (arrival.value, arrival.basis, arrival.extraction_method, arrival.derivation) == (
@@ -243,9 +243,9 @@ def test_fr_sen_11_new_arrival_day_is_derived() -> None:
 
 
 def test_agreeing_adapter_and_user_operands_still_derive() -> None:
-    ctx = context(adapter_facts=(adapter_fact("delay_days", 6, "days"),))
+    ctx = context(adapter_facts=(adapter_fact("delay_days", 6, "day"),))
     s = scenario_of(interpret(raw(structured_facts=without("new_arrival_day", **fact("original_arrival_day", 9, "day"),
-                                                            **fact("delay_days", 6, "days"))), ctx))
+                                                            **fact("delay_days", 6, "day"))), ctx))
     (arrival,) = usable(s, "new_arrival_day")
     assert (arrival.value, arrival.basis) == (15, Basis.DERIVED)
     assert "ad-1" not in arrival.derived_from  # the user's fact is the recorded parent
@@ -253,13 +253,13 @@ def test_agreeing_adapter_and_user_operands_still_derive() -> None:
 
 
 def test_equal_direct_and_derived_values_are_no_conflict() -> None:
-    s = scenario_of(interpret(raw(structured_facts={**COMPLETE, **fact("original_arrival_day", 9, "day"), **fact("delay_days", 6, "days")})))
+    s = scenario_of(interpret(raw(structured_facts={**COMPLETE, **fact("original_arrival_day", 9, "day"), **fact("delay_days", 6, "day")})))
     assert s.conflicts == () and [f.basis for f in usable(s, "new_arrival_day")] == [Basis.USER_PROVIDED]
 
 
 def test_ec_sen_07_direct_and_derived_arrival_conflict() -> None:
     s = scenario_of(interpret(raw(structured_facts={**COMPLETE, **fact("new_arrival_day", 12, "day"),
-                                                     **fact("original_arrival_day", 8, "day"), **fact("delay_days", 5, "days")})))
+                                                     **fact("original_arrival_day", 8, "day"), **fact("delay_days", 5, "day")})))
     (conflict,) = s.conflicts
     assert (conflict.input_name, conflict.origin, sorted(v.value for v in conflict.values)) == ("new_arrival_day", "derived_vs_direct", [12, 13])
     assert s.missing_inputs == ()  # the conflict question covers it; no calculation until resolved

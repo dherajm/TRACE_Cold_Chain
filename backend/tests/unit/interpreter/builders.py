@@ -42,6 +42,7 @@ def context(**changes: Any) -> _IntakeContext:
         "actor_id": "user-1",
         "now": NOW,
         "ids": id_generator(),
+        "data_origin": "user",
     }
     return _IntakeContext(**{**values, **changes})
 

@@ -11,14 +11,14 @@ Checked here, on the record alone:
 The transitive part of the reference closure needs the run's trace entries and
 is checked by `app.traces.closure` with `app.dossier.validator`. Atomicity (one
 material assertion per claim) cannot be read from text; the Dossier Builder
-guarantees it. `kind` stays a plain string: its vocabulary is P-40 (open).
+guarantees it. `kind` is one of the eight spec §7.7 kinds (P-40, resolved).
 """
 
 from typing import Annotated, Self
 
 from pydantic import AfterValidator, Field, Strict, model_validator
 
-from app.models.common import Basis, ContractModel, Id, Source
+from app.models.common import Basis, ClaimKind, ContractModel, Id, Source, TraceId
 from app.models.provenance import IntegerJsonValue, SupportingInput, TracedValue, reject_workflow_source
 
 CLAIM_SECTIONS = (1, 3, 4, 5, 6, 7)  # spec §7.7: material claims appear in sections 1 and 3-7
@@ -44,7 +44,7 @@ class ClaimReferences(ContractModel):
     fact_ids: list[Id]
     evidence_ids: list[Id]
     quote_ids: list[Id]
-    trace_ids: list[Id]
+    trace_ids: list[TraceId]
 
     @model_validator(mode="after")
     def _deterministic_order(self) -> Self:
@@ -59,7 +59,7 @@ class ClaimReferences(ContractModel):
 class MaterialClaim(ContractModel):
     claim_id: Id
     section: ClaimSection
-    kind: str  # vocabulary is P-40 (open)
+    kind: ClaimKind  # spec §7.7 (P-40)
     text: Annotated[str, Field(min_length=1, pattern=r"\S")]
     value: TracedValue[IntegerJsonValue] | None
     basis: Basis

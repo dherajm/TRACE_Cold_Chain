@@ -74,6 +74,7 @@ These shared types are used by every contract. They belong in `backend/app/model
 | `OptionType` | `expedite`, `alternate_supplier`, `stock_transfer` | FR-REC-01 |
 | `CandidateKind` † | `transport_alternative`, `supply_option` | FR-REC-01 (two candidate sources) |
 | `Role` | `planner`, `approver` | FR-AUTH-02 |
+| `ClaimKind` | `number`, `date`, `time`, `quantity`, `cost`, `duration`, `compliance_result`, `external_event_statement` | Spec §7.7 (P-40, owner-directed 2026-10-31) |
 | `Season` | Values come from the dataset's climate profiles. Only `spring_autumn` appears in the spec (TF-1). The full value set is **P-02**. | Spec §7.6, §11.2 |
 | `WeatherConditionCode` | Values come from each element's weather-delay table. Examples: `storm_warning`, `severe_storm`. The full value set is **P-02**. | Spec §7.6 |
 
@@ -92,8 +93,11 @@ These follow spec §9.1 and `CLAUDE.md` §3 and §4.2. No floating-point values 
 | `CapacityPct` | `int` | Range not specified. **P-03** (recommended: 0 to 100 inclusive). |
 | `CurrencyCode` | `str` | ISO 4217 code. Validating against the full ISO list versus a three-letter uppercase pattern is **P-04**. |
 | `Money` | `{amount_minor: int, currency: CurrencyCode}` | Integer minor units (spec §9.1). |
-| `Id` | `str` | Opaque, server-generated, never derived from content (architecture ADR-25, Recommended). Used for every record ID **except** `scenario_id` and `decision_id`. |
+| `Id` | `str` | Opaque, server-generated, never derived from content (architecture ADR-25, Recommended). Used for every record ID **except** `scenario_id`, `decision_id`, trace IDs, and claim IDs. |
+| `TraceId` | `str` matching `^rt-[0-9a-f]{32}$` | A trace entry's ID: `rt-` plus the first 32 hex digits of SHA-256 of its UTF-8 `output_ref` (`trace_id_for`). Deliberately derived from content (T-1, TID-1; owner decisions 2026-10-31; an ADR-25 exception): unique within one run's trace and identical across runs for the same output, so claims that reference it hash reproducibly (ADR-09B, AC-39). Outside a run, an entry is addressed by (`run_id`, `trace_id`). |
+| `Key` | `str`, non-empty | Key of a keyed run-output collection; equals the member's own ID (L-1, owner decisions 2026-10-31). |
 | `ClientScenarioKey` † | `str` | **Client-supplied**, not server-generated. It is the `scenario_id` idempotency key (spec §7.2, FR-SEN-14). Because scenario and decision share one ID (spec §7.8), the same value is the `decision_id`. Uniqueness is enforced by the orchestrator: the same key with different content returns `IDEMPOTENCY_CONFLICT` (409). Format, length, and character-set constraints are **P-46**. |
+| `JsonPointer` | `str` | RFC 6901 JSON Pointer (P-07, owner decision 2026-10-31): starts with `/`; `~` only as `~0` or `~1`; the root pointer `""` is not used. Array positions are 0-based; P-19's 1-based `leg_index` is a field value. Helpers `json_pointer(*tokens)` and `parse_json_pointer(p)` escape and unescape. |
 | `UtcTimestamp` | ISO 8601 UTC string | Injected by the orchestrator. Never read by pure components (NFR-02). |
 
 ### 1.3 Representing values, unknowns, and permitted nulls
@@ -116,12 +120,12 @@ Because every output carries a `basis` (ARCH-05, NFR-07), the contracts use the 
 |-------|------|----------|------|
 | `value` | `T \| None` | Yes | When `basis = "unknown"`, `value` must be `null`. Otherwise `null` is allowed only for the fields and meanings in the table below. |
 | `null_meaning` † | `Literal["does_not_occur", "unbounded", "empty_horizon", "not_needed", "not_applicable"] \| None` | Yes | Required if and only if `value` is `null` and `basis` is not `unknown`. Must be a meaning permitted for that field below. |
-| `unit` | `str \| None` | Yes | Unit string for the value, e.g., `"inventory_units"`, `"hours"`, `"day"`. The unit vocabulary is **P-06**. |
+| `unit` | `str \| None` | Yes | Unit string for the value, e.g., `"inventory_units"`, `"hours"`, `"day"`, from the P-06 vocabulary (owner-approved; §13). |
 | `basis` | `Basis` | Yes | |
 | `source` | `Source` | Yes | Direct or propagated (§1.6). Never `trace_workflow`: a value always has data lineage. |
-| `supporting_inputs` | `list[SupportingInput]` | Yes | Must be non-empty when `basis = "derived"` (spec §7.1). |
+| `supporting_inputs` | `list[SupportingInput]` | Yes | Must be non-empty when `basis = "derived"` (spec §7.1). Whether an unknown value may have none is D-E2 (open). |
 | `basis_summary` | `dict[Basis, int]` | Yes when `basis = "derived"` | Counts of bases among the supporting inputs (spec §7.1). |
-| `trace_id` | `Id` | Yes for run outputs | Must resolve to a trace entry (FR-TRC-04). |
+| `trace_id` | `TraceId \| None` | Yes for traced outputs and aliases | Must resolve to a trace entry of the same run (FR-TRC-04): the entry whose `output_ref` is this value's position, or, for an alias, its target's (§8.3). `null` for a direct input echo or a placeholder. |
 | `unknown_reason` | `str \| None` | Yes | Required and non-empty if and only if `basis = "unknown"` (FR-TTC-04, FR-DOS-03). |
 
 **Permitted `null` meanings.** Any other `null` with a non-`unknown` basis is a contract violation.
@@ -134,6 +138,7 @@ Because every output carries a `basis` (ARCH-05, NFR-07), the contracts use the 
 | `min_end_of_day_inventory` | `empty_horizon` only | Spec §8.1 |
 | `needed_by_day` (both extra quantities) | `not_needed` (quantity is 0 in a non-empty horizon); `empty_horizon` (*A* = 1, where both quantities are 0) | Spec §8.1, §8.2 |
 | TTCE values of an alternative whose status is `unavailable` or `excluded`, and that alternative's candidate-evaluation values (§6) | `not_applicable` † (no estimate is computed; the reason is in `status_reason` or `not_ranked_reason`) | Spec §9.5, FR-REC-05 |
+| `CostLine.amount` of a line with `applied = false` | `not_applicable` † (the line is not charged; the reason is in `not_applied_reason`) | TC-03, TC-04; S-1, owner decisions 2026-10-31 |
 | Shortfall counts and required quantities (`uncovered_days`, `total_unmet_demand`, both extra quantities) | **None.** Never `null`; `0` means none. | Spec §8.1, FR-CLK-08 |
 
 When the horizon is empty, `empty_horizon` is used for every field that permits it (part of the approved P-05 structure).
@@ -156,10 +161,10 @@ When the horizon is empty, `empty_horizon` is used for every field that permits 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
 | `kind` | `Literal["fact", "profile_parameter", "quote", "evidence", "run_output", "config"]` | Yes | Mirrors the reference kinds in FR-TRC-01: fact, profile-parameter, quote, and evidence IDs. `run_output` and `config` are † additions for values passed between stages and for rule thresholds. |
-| `id` | `Id` | Yes | |
-| `path` | `str \| None` | Yes | Location inside a profile or record (e.g., a leg field). Path syntax is **P-07**. |
+| `id` | `Id`, or `TraceId` when `kind = "run_output"` | Yes | |
+| `path` | `JsonPointer \| None` | Yes | RFC 6901 pointer into the referenced record (e.g., `/legs/0/travel_hours`); `null` means the whole record (P-07). |
 
-**`run_output` references** (owner decision D-F, 2026-10-31): `id` is the `trace_id` of the trace entry that produced the referenced output, and `path` is required and must equal that entry's `output_ref`. A `run_output` reference resolves to exactly one trace entry of the same run; otherwise it is unresolved and fails validation.
+**`run_output` references** (owner decision D-F, 2026-10-31): `id` is the `trace_id` of the trace entry that produced the referenced output, and `path` is required and must equal that entry's `output_ref`. A `run_output` reference resolves to exactly one trace entry of the same run; otherwise it is unresolved and fails validation. References carry no run ID, so they are resolved against exactly one run's trace, in which each `output_ref` is produced by exactly one entry. Because trace IDs are derived from output pointers (T-1), `id` equals `trace_id_for(path)`; `build_trace` enforces it.
 
 **`SupportingInput`** (a reference plus a snapshot of the value and basis read at calculation time; it has no `source` field, because the referenced record's `source` is fixed at creation and resolved through `ref`):
 
@@ -180,9 +185,12 @@ When the horizon is empty, `empty_horizon` is used for every field that permits 
 | `analyzer_version` | `str` | Value not defined: **P-08** |
 | `ttce_time_version` | `str` | `ttce-time-v1` (spec §9.2) |
 | `ttce_cost_version` | `str` | `ttce-cost-v1` (spec §9.3) |
+| `ttce_quote_version` | `str` | `ttce-quote-v1` (spec §9.6): the quote rules TQ-01 to TQ-03 change both cost and transit, so they carry their own version. Required (V-1a, owner decisions 2026-10-31) |
 | `clock_conventions_version` | `str` | `clock-v1` (owner-approved 2026-10-31; P-08 for the clock) |
 | `recovery_planner_version` | `str` | `recovery-planner-v1`. Required (owner-approved 2026-10-31; C-11) |
-| `rule_packs` | `list[{rule_pack_id: str, rule_pack_version: str, rule_set_version: str}]` | e.g., `gdp_cold_chain_demo`, version `v2`. Whether `rule_set_version` (FR-GDP-05) equals the pack version is **C-09**. |
+| `compliance_engine_version` | `str` | `compliance-engine-v1`: the version of `CMP-AGG-01`, the engine's aggregate rule (FR-GDP-03). Required (G-1v, owner decisions 2026-10-31) |
+| `interpreter_derivation_version` | `str` | `sen-derivation-v1`: the version of `SEN-DER-01`, the Scenario Interpreter's derivation rule (FR-SEN-11). Required (owner decision 2026-10-31) |
+| `rule_packs` | `list[{rule_pack_id: str, rule_pack_version: str, rule_set_version: str}]` | e.g., `gdp_cold_chain_demo`, version `v2`. `rule_pack_version` identifies the rule definitions and `rule_set_version` (FR-GDP-05) the threshold config; they are distinct strings and both are recorded (C-09, owner decision 2026-10-31). |
 | `dataset_version` | `str` | The dataset is named `sim-network-v1`. Whether that name is also the version string is **P-08**. |
 
 ### 1.5 Errors
@@ -223,7 +231,7 @@ FR-API-20 requires every response containing domain data to include `source` per
    | The simulated execution record | `simulated` | FR-ORC-07, AC-07 (stated explicitly) |
    | LLM-generated text (Optional) | `sap_genai_hub`, only when that integration is verified and enabled | Spec §7.1, `CLAUDE.md` §8.1 |
    | Any MVP record | Never `sap_hana_cloud`; never an SAP source on simulated records | Spec §7.1, NFR-07 |
-   | Values whose data origin is a simulated fixture, **including when submitted through the normal intake path**. This overrides the first row: the intake method never overrides the data's origin. | `simulated` | Owner decision, 2026-10-31 (spec §7.1) |
+   | Values whose data origin is a simulated fixture, **including when submitted through the normal intake path** (the orchestrator sets `data_origin = simulated_fixture`, §2.3; I-1). This overrides the first row: the intake method never overrides the data's origin. | `simulated` | Owner decision, 2026-10-31 (spec §7.1) |
    | Every derived value and every record TRACE computes or assembles, including `Scenario`, `Workspace`, and `Variant`: `simulated` if any supporting input is `simulated`; `user_input` if all are `user_input`. Supporting inputs are the complete data dependencies; configuration is excluded. | Propagated | Owner decision D-A, 2026-10-31 (spec §7.1); helper `propagate_source` |
    | Workflow-only records with no data lineage: template-only `ClarificationQuestion`s (missing-input, analyzer-choice), the decision record (§11.3), pure state-transition audit entries (§11.7) | `trace_workflow` | Owner decisions D-B to D-D, 2026-10-31 |
    | `ClarificationQuestion`s that show data (conflict values, a keyword suggestion), `RoutingDecision`, `CoverageReport` | Propagated over the data they show or consulted | Owner decisions D-A, O3a, 2026-10-31 |
@@ -232,7 +240,7 @@ FR-API-20 requires every response containing domain data to include `source` per
 6. **Resolved (C-10, 2026-10-31).** Item 5 now assigns a `source` to every record category. Unknown values follow two rules: an unknown caused by an evaluated input lists that input in `supporting_inputs`; an unknown caused by absent information names the missing data in `unknown_reason` (data never supplied cannot be referenced).
 
 7. **Still open.**
-   - **D-E2:** whether an unknown result can have no contributing data inputs at all. It is decided after an inspection of the M2–M5 code paths; until then `propagate_source` raises on an empty set.
+   - **D-E2 (open):** whether an unknown result can have no contributing data inputs. Recorded finding: every inspected M2–M5 unknown-producing path reads at least one data input (`tests/regression/test_unknown_inputs.py`). Exception found per output (M7 batch 7B-4): with no shipment at all, the TTCE's TC-01 charge quantities read no data input; the contract-facing cost is refused there (§4.4), while the cost total itself still reads its line items. Likewise (batch 7B-5), with no candidates the Planner's cost comparability reads no data input, and the contract-facing `PlannerResult` is refused. This is not a universal guarantee; D-E2 is revisited when the M8 analyzer's unknown-producing paths exist. Meanwhile `propagate_source` fails closed on an empty input set, and no source is invented. D-E2 does not block independent M7 work.
    - Facts first proposed by the optional LLM: deferred with that functionality.
    - Precedence among SAP sources: a separate decision; `propagate_source` raises on SAP inputs.
    - Contract-facing outputs are no longer blocked by C-10; they still have to be built.
@@ -246,7 +254,7 @@ From spec §7.3.
 | `fact_id` | `Id` | Yes | |
 | `name` | `str` | Yes | Must match an analyzer input-schema name, or the fact is `unmapped` (FR-SEN-03) |
 | `value` | JSON value | Yes | Type checked against the input schema |
-| `unit` | `str \| None` | Yes | **P-06** |
+| `unit` | `str \| None` | Yes | P-06 vocabulary (owner-approved; §13) |
 | `basis` | `Basis` | Yes | |
 | `source` | `Source` | Yes | |
 | `evidence_ids` | `list[Id]` | Yes; may be empty | |
@@ -287,6 +295,7 @@ Pure and deterministic. It is called only by the orchestrator, receives `now` an
 | `coverage_findings` | `list[CoverageAssessment]` | Yes; may be empty | Analyzer-detected missing inputs and conflicts, e.g., direct arrival versus TTCE arrival (FR-SEN-11, EC-SEN-15; architecture ADR-29) |
 | `actor_id` | `Id` | Yes | From the session |
 | `now` | `UtcTimestamp` | Yes | Injected |
+| `data_origin` † | `Literal["user", "simulated_fixture"]` | Yes | Set only by the orchestrator, never from request content: a fixture loader passes `simulated_fixture`, so every structured fact gets basis `simulated` and therefore source `simulated`; otherwise structured facts are `user_provided`. Clarification answers and confirmations are always the user's. A request field of that name is rejected as an unknown field (I-1, owner decision 2026-10-31) |
 
 **`ScenarioInput`** (spec §7.2)
 
@@ -378,7 +387,7 @@ Pure and deterministic. It is called only by the orchestrator, receives `now` an
 | `unknown` answer | No fact value is created. The input stays missing with reason `answered_unknown`. Never defaulted. | FR-SEN-10, EC-SEN-08 |
 | Assumption answer | `basis = "assumption"`, `assumption_kind = "user"`, rationale required, else `ASSUMPTION_RATIONALE_REQUIRED` (422) | FR-SEN-10, EC-SEN-10 |
 | Confirming a proposed fact | `confirmation = "confirmed"` with `basis = "user_provided"` (spec §7.1: "confirmed by an authenticated user"). Rejecting it leaves it unused. | Spec §7.1, §7.3 |
-| Derivations | Schema-defined only, e.g., `new_arrival_day = original_arrival_day + delay_days`, giving a fact with `basis = "derived"` and `derived_from` | FR-SEN-11 |
+| Derivations | Schema-defined only, e.g., `new_arrival_day = original_arrival_day + delay_days`, giving a fact with `basis = "derived"`, `derived_from`, and `supporting_inputs` listing each parent with its basis and value under `SEN-DER-01`. A derivation reads direct inputs only (the interpreter never derives from a derived fact). Each active derived fact is traced by `SEN-DER-01` (§10.4) | FR-SEN-11 |
 | Derived vs. direct conflict | Conflict question; neither value is chosen | FR-SEN-11, EC-SEN-07 |
 | Adapter vs. user conflict | Conflict question; neither silently overrides | FR-SEN-13, EC-SEN-13 |
 | Event defaults | Never created, e.g., no default closure duration or delay | FR-SEN-12, EC-SEN-11 |
@@ -443,7 +452,7 @@ The production registry contains only `transport_disruption` (FR-RTE-01). A test
 |-------|------|----------|-------|
 | `name` | `str` | Yes | |
 | `type` | `str` | Yes | The type vocabulary is **P-16** |
-| `unit` | `str \| None` | Yes | **P-06** |
+| `unit` | `str \| None` | Yes | P-06 vocabulary (owner-approved; §13) |
 | `required` | `bool` | Yes | |
 | `required_group` † | `str \| None` | Yes | The spec has "one of" requirements, e.g., current-plan arrival is `new_arrival_day` **or** a route plan (spec §10.4). How to express this is **P-17**. |
 | `accepted_bases` | `list[Basis]` | Yes | For `transport_disruption` required inputs: `user_provided`, `verified_evidence`, `unverified_evidence`, `assumption`, `simulated`, `derived` (spec §10.4) |
@@ -457,7 +466,7 @@ The production registry contains only `transport_disruption` (FR-RTE-01). A test
 | `control_id` † | `str` | Yes | |
 | `label` | `str` | Yes | e.g., "Disruption: closure" |
 | `sets` | `list[str]` | Yes | Input names it sets |
-| `dependent_outputs` | `list[str]` | Yes | Rule IDs or output paths it affects (**P-07**) |
+| `dependent_outputs` | `list[str]` | Yes | Rule IDs, or output references as `JsonPointer`s (which start with `/`) (P-07) |
 | `mvp_status` † | `Literal["supported", "deferred", "unsupported"]` | Yes | From the catalog's "MVP status" column |
 | `status_label` | `str \| None` | Yes | e.g., "Deferred: tariff analyzer not implemented" (FR-WS-11) |
 
@@ -520,10 +529,11 @@ This follows spec §6.4. All operations are pure.
 | `transport_section_note` | `str \| None` | "Not available: no route plan in this scenario" when `transport_estimates` is `null` (FR-TRN-09) |
 | `baseline_arrival` | `TracedValue[Day]` | Direct, derived, or the TTCE current-plan estimate (FR-TRN-03). `basis = "unknown"` if the current plan is `transit_unknown`. |
 | `baseline_impact` | `InventoryImpact \| UnknownInventoryImpact` | §5 |
-| `candidates` | `PlannerResult` | §6 |
-| `rule_pack_selection` | `list[{rule_pack_id: str, rule_pack_version: str}]` | `gdp_cold_chain` → `gdp_cold_chain_demo` v2 (FR-TRN-06) |
-| `trace` | `list[TraceEntry]` | §10.4 |
+| `recovery` | `PlannerResult` | §6. Named `recovery`, not `candidates`, so pointers read `/analyzer_output/recovery/candidates/{candidate_id}` (N-1, owner decisions 2026-10-31) |
+| `rule_pack_selection` | `list[{rule_pack_id: str, rule_pack_version: str}]` | `gdp_cold_chain` → `gdp_cold_chain_demo` v2 (FR-TRN-06). Exactly one pack per run (REG-1) |
 | `versions` | `VersionSet` | |
+
+**Implemented (M8 batch 8A):** `app/models/run_outputs.py::AnalyzerRunOutput` (the note is given exactly when there are no transport estimates; exactly one rule pack, recorded in `versions`) and `app/analyzers/transport_disruption/run.py::run_transport`. Its input is `TransportRunInputs` (the analyzer's resolved inputs: `TtceRequest | None`, a direct arrival `InputValue | None`, the inventory inputs, scheduled receipts, the rule-pack selection, and versions); mapping `EffectiveInputs` and `ReferenceData` onto it is batch 8B, after which `run(inputs, data)` wraps it. Because one run has one trace and the Planner reads the TTCE's traced estimates, the caller injects a trace-build function (the run's rule registry) and receives the analyzer's drafts and input sources; this package never imports `app.traces`. Baseline arrival: the TTCE current-plan arrival when the current plan is a route profile; otherwise the direct arrival, echoed from a fact or aliased from a `/derived_inputs` output. A derived arrival read by its fact ID, both sources at once (FR-SEN-11, EC-SEN-15), or neither is refused (`TransportRunError`). No transport candidates still blocks the Planner's outputs (D-E2).
 
 ### 3.7 Validation and failure rules
 
@@ -587,14 +597,35 @@ Pure library (FR-TTC-01, FR-TTC-02). No persistence, I/O, clock reads, or random
 
 **`Quote`** (spec §9.6): `quote_id`, `provider_name` †, `evidence_ids`, `valid_from_day` and `valid_until_day` (or validity `"unknown"`), `total_amount` (`Money`), optional `breakdown`, optional `quoted_transit_hours`, `includes: list[str]`. Which alternative a quote applies to (a `profile_id` reference) is implied but not named: `profile_id` † (**P-20**).
 
+**Provenance of non-numeric inputs (M7 batch 7B-4; owner-confirmed 2026-10-31).** Under C-10, a trace lists every data value its rule reads, including non-numeric ones. Implemented in `app/models/ttce_request.py`:
+
+- `ready_day`, `current_node`, `destination_node`, `current_plan_profile_id`, `mode_selection`, and `excluded_profile_ids` are `InputValue`s (the table above gives three of them as plain values);
+- each record (route profile, node or segment, disruption, weather condition, quote) carries one record-level `ref` (path `null`), `basis`, and `source`. Its plain fields (IDs, codes, conditions, delay tables) are referenced by an RFC 6901 path into the record, for example `/legs/0/tcu_id` or `/element_id`;
+- numeric fields stay `InputValue`s, so an override keeps its own basis; an override must reference its own record, because one record has one source;
+- delay tables stay plain fields of their node or segment record (no `InputValue` per threshold).
+
 ### 4.4 Output `TtceResult`
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `alternatives` | `list[TransportEstimate]` | One per route profile, ordered by `profile_id` ascending (Recommended for determinism; **P-21**) |
-| `unavailable_modes` | `list[{mode_class: ModeClass, reason: str}]` | Selected modes with no profile (spec §9.5) |
-| `versions` | `{ttce_time_version: "ttce-time-v1", ttce_cost_version: "ttce-cost-v1"}` | FR-TTC-06 |
-| `trace` | `list[TraceEntry]` | Rule IDs TT-xx, TC-xx, TQ-xx |
+| `alternatives` | `dict[Key, TransportEstimate]` | One per route profile, keyed by `profile_id` (L-1, owner decisions 2026-10-31). Presentation order: `profile_id` by code point (PO-1) |
+| `unavailable_modes` | `dict[ModeClass, {mode_class: ModeClass, reason: str}]` | Selected modes with no profile (spec §9.5); keyed by mode class |
+| `versions` | `{ttce_time_version: "ttce-time-v1", ttce_cost_version: "ttce-cost-v1", ttce_quote_version: "ttce-quote-v1"}` | FR-TTC-06; V-1a |
+
+The TTCE's trace entries (rule IDs TT-xx, TC-xx, TQ-xx) are in `Run.trace`, the only trace collection (L-2, owner decisions 2026-10-31).
+
+**Per-output inputs (M7 batch 7B-4).** Each value lists the data its rule reads on the code path taken (spec §7.1):
+
+- **Walk steps.** TT-01 and TT-05 read every disruption's `kind` and `element_id` (the closure filter) and the window of each closure on the step's elements. TT-02 and TT-06 read the same filter, the window of each restriction on the element, and the active restriction's `capacity_pct` and the element's capacity table. TT-03 reads every weather condition's element, the windows of those on the leg's departure node and segment, and the active condition's code, the leg mode, and the element's weather table.
+- **Adjustments and leg ends.** An adjustment reads the leg start (the ready day, or the previous leg's `end_hour`), the earlier adjustments of its leg, and the steps up to its own; its intermediate value `starts_at_hour` is the hour it began. A leg's `end_hour` (TT-07) reads all of them plus travel and handling. Travel is a TT-00 output when derived; otherwise it echoes the profile value.
+- **Transit.** TT-08 reads the ready day and the last leg's end. When transit is unknown, it reads the ready day and the first unreached leg's steps up to the failing one, which it records in `unknown_at_leg` and `unknown_at_rule`. When a capacity step fails, every restriction it could read is listed, because the hour is unknown there. TT-09 reads the ready day and TT-08's output. TT-10 reads every leg's `tcu_id` and the start and end of each leg using the TCU, or TT-08's unknown output.
+- **Cost.** TC-01 reads the shipment quantity and packaging (`shipments` is 1 per alternative). TC-03 reads the line's condition, the leg start (or TT-08's output when the leg was never reached), every disruption's element, and the window and kind of those on the condition's element. TC-04 reads the profile ID and the current plan. TC-02 reads the rate, the charge quantity, and the line's applied entry; a `pct_of` line reads its codes and the referenced lines. TC-05 reads the profile currency, the charge quantities, every line's amount (or, for a placeholder, its applied entry), and the currency of each applicable line.
+- **Quotes.** The quote-usage entry (TQ-01, TQ-02, or TQ-03 by outcome) reads the quote's validity and quoted transit and every quote's `profile_id`. Values a quote replaces are TQ-01 outputs with the quote's basis.
+- **Without TT rules.** Excluded alternatives have no entries: their transit values are not-applicable placeholders caused by `excluded_profile_ids`, or by `mode_selection` and the profile's `mode_class`. When a quote supplied transit, TCU usage is a placeholder caused by the quote.
+
+**Blocked: a request without a shipment.** With `shipment = null`, the TC-01 charge quantities read no data input, so their source cannot be determined. The contract-facing cost of every alternative is refused (`TtceOutputBlocked`, citing D-E2) rather than given an invented source. The kernel result is unchanged.
+
+**Units** follow the owner-approved P-06 vocabulary: `hours`, `day`, `minor_units`, `kg`. `pallets`, `containers`, and `shipments` have no unit string in that set, so they are left without one.
 
 **`TransportEstimate`** (FR-TTC-03)
 
@@ -610,25 +641,30 @@ Pure library (FR-TTC-01, FR-TTC-02). No persistence, I/O, clock reads, or random
 | `arrival_day` | `TracedValue[Day]` | TT-09 `A = ready_day + ceil(T / 24)` |
 | `arrival_hour_offset` | `TracedValue[Hours]` | `(ready_day − 1) × 24 + T` |
 | `calendar_arrival_utc` | `str \| None` | Display only; only when `analysis_start_date` is given |
-| `tcu_usage` | `list[{tcu_id: str, hours: TracedValue[Hours]}]` | TT-10. Unknown when transit is unknown (EC-TTC-20). |
-| `cost` | `CostBreakdown` | |
+| `tcu_usage` | `dict[Key, TracedValue[Hours]]` | TT-10, keyed by `tcu_id`. Unknown when transit is unknown (EC-TTC-20); a placeholder (§8.3) when a quote replaced transit. Presentation order: first leg that uses the TCU, then `tcu_id` |
+| `cost` | `CostBreakdown \| None` | `null` if and only if the status is `excluded` or `unavailable` |
 | `not_modelled_notes` | `list[{rule_id: "TT-03", element_id: str, mode: LegMode, condition_code: str, text: str}]` | Text format: "weather effect not modelled for *mode* and *condition* at *element*" |
-| `quote_usage` | `{quote_id: str, outcome: Literal["used", "expired_not_used", "used_validity_unknown"], replaced: list[Literal["cost", "transit"]]} \| None` | TQ-01 to TQ-03 |
+| `quote_usage` | `{quote_id: Key, outcome: Literal["used", "expired_not_used", "used_validity_unknown"], replaced: list[Literal["cost", "transit"]], note: str} \| None` | Traced by TQ-01 (`used`), TQ-02 (`expired_not_used`), or TQ-03 (`used_validity_unknown`). `replaced` is `[]` if and only if expired; otherwise `["cost"]` or `["cost", "transit"]`: a used quote always replaces cost, never transit alone. `null` when the alternative has no quote |
 | `tt_rules_applied` | `bool` | `false` when a quote supplied transit hours (TQ-01, EC-TTC-16) |
-| `supporting_inputs` | `list[SupportingInput]` | |
 
-**`LegTimeline`** †: `{leg_index: int, from_node, to_node, segment_id, mode, start_hour: Hours, end_hour: Hours, adjustments: list[{rule_id: Literal["TT-01","TT-02","TT-03","TT-05","TT-06"], element_id: str, hours: Hours}], travel_hours: Hours, travel_derived_by_tt00: bool, handling_hours: Hours, duration_hours: Hours, tcu_id: str | None, carrier_id: str}`. For unknown transit, timeline fields after the point of unknown are `null`, with `status_reason` explaining why (**P-22** for the exact shape).
+**`LegTimeline`** †: `{leg_index: int, from_node, to_node, segment_id, mode, start_hour: Hours, end_hour: TracedValue[Hours], adjustments: dict[StepRule, dict[Key, Adjustment]], travel_hours: TracedValue[Hours], travel_derived_by_tt00: bool, handling_hours: Hours, duration_hours: Hours, tcu_id: str | None, carrier_id: str}`. `legs[i].leg_index = i + 1` (P-19). `end_hour` is traced by TT-07; `travel_hours` by TT-00 when derived, otherwise it echoes the profile value; `start_hour`, `handling_hours`, and `duration_hours` are intermediate values of the TT-07 entry. For unknown transit, timeline fields after the point of unknown are `null`, with `status_reason` explaining why (**P-22** for the exact shape).
+
+**`Adjustment`** † (T-4c, owner decisions 2026-10-31): `adjustments` is keyed by `StepRule` (`TT-01`, `TT-02`, `TT-03`, `TT-05`, `TT-06`), then by cause: the `disruption_id` for TT-01, TT-02, TT-05, and TT-06, and the `element_id` for TT-03. Each value is `{sequence: int, element_id: str, disruption_id: str | None, condition_code: str | None, hours: TracedValue[Hours]}`: `sequence` is the 0-based application order within the leg (exactly 0..n−1, rules never going backwards), `disruption_id` is `null` and `condition_code` non-null exactly for TT-03. A leg may hold several TT-01 or TT-05 waits (EC-TTC-02, back-to-back closures); each is keyed by its own disruption, so each keeps its own trace entry, and a closure added in a variant adds a member without moving the others. TT-02, TT-03, and TT-06 hold at most one each. Disruption IDs are unique in a TTCE request (precondition).
 
 **`CostBreakdown`**
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `currency` | `CurrencyCode \| None` | `null` if items use mixed currencies |
-| `items` | `list[CostLine]` | Known items are listed even when the total is unknown (TC-05) |
-| `total` | `TracedValue[Money]` | `basis = "unknown"` with a reason when TC-05 conditions apply |
+| `currency` | `CurrencyCode \| None` | `null` if items use mixed currencies; the quote's currency when a quote replaced the cost. An intermediate value of the total's entry |
+| `charge_quantities` † | `{pallets, gross_kg, containers, shipments: TracedValue[int]} \| None` | TC-01 (S-1, owner decisions 2026-10-31). `null` if and only if a quote replaced the cost |
+| `items` | `list[CostLine]` | Profile declaration order. Known items are listed even when the total is unknown (TC-05). `[]` if and only if a quote replaced the cost |
+| `total` | `TracedValue[Money]` | Traced by TC-05, or by TQ-01 with the quote's basis when the quote replaced the cost. `basis = "unknown"` with a reason when TC-05 conditions apply |
+| `quote_id` † | `Key \| None` | The quote whose total replaced the modelled cost; `null` otherwise, including for an expired quote (Q-1) |
 | `excluded_items` | `list[str]` | Always the spec §9.3 list: duties and tariffs, taxes, insurance, demurrage and detention, storage during waits, volumetric and minimum chargeable weight, currency conversion |
 
-**`CostLine`** †: `{code: str, category: CostCategory, charge_basis: ChargeBasis, charge_quantity: int | None, rate: InputValue[int], amount: TracedValue[Money], applied: bool, not_applied_reason: str | None, condition: str, leg_index: int | None}`. A change fee on the current plan is listed with `applied = false` and reason "not applied: current plan" (TC-04).
+**`CostLine`** †: `{code: str, category: CostCategory, charge_basis: ChargeBasis, charge_quantity: int | None, rate: InputValue[int], amount: TracedValue[Money], applied: bool, not_applied_reason: str | None, condition: str, leg_index: int | None}`. A change fee on the current plan is listed with `applied = false` and reason "not applied: current plan" (TC-04). `charge_quantity` is a `TracedValue[int] | None`: an alias of the `charge_quantities` member its `charge_basis` names, `null` for `pct_of` lines. `rate` echoes its input. `applied` is traced by TC-03 for a conditional line and TC-04 for the change fee; on other lines it is always `true`. `amount` is traced by TC-02; it is `not_applicable` when the line is not applied.
+
+**Quote invariants (Q-1, owner decisions 2026-10-31).** With `replaced` from `quote_usage`: `"cost"` in `replaced` ⇔ `cost.quote_id` equals the quote's ID ⇔ `cost.items = []` ⇔ `cost.charge_quantities = null`; `"transit"` in `replaced` ⇔ `legs = []` ⇔ `tt_rules_applied = false`, and then `total_transit_hours` is traced by TQ-01 with the quote's basis and every `tcu_usage` value is a placeholder whose cause is the quote. An expired quote changes nothing modelled: `cost.quote_id` is `null` and `quote_usage` is traced by TQ-02.
 
 ### 4.5 Rules (unchanged from spec §9)
 
@@ -729,11 +765,28 @@ No `receipt_timing` input exists. The convention is fixed at `start_of_day` and 
 | `ignored_receipts` † | `list[{day, quantity}]` | Receipts on or after Day *A* (spec §8.2) |
 | `receipt_timing` | `Literal["start_of_day"]` | |
 | `clock_conventions_version` | `str` | `clock-v1` |
-| `trace` | `list[TraceEntry]` | Rule IDs `CLK-01` to `CLK-08`, version `clock-v1` (spec §8.3; C-08 resolved) |
 
 **`DayProjection`**: `{day: Day, receipts: InventoryUnits, demand: InventoryUnits, demand_met: InventoryUnits, unmet_demand: InventoryUnits, end_of_day_inventory: InventoryUnits}` (FR-CLK-03).
 
-**`UnknownInventoryImpact`** †: `{status: "unknown", reason: str}`. This is produced by the caller, never by the Clock, when *A* is unknown (FR-TRN-03, AC-34).
+The Clock's trace entries (rule IDs `CLK-01` to `CLK-08`, version `clock-v1`; spec §8.3, C-08 resolved) are in `Run.trace`, the only trace collection (L-2, owner decisions 2026-10-31). `horizon`, `projection`, and `ignored_receipts` are each one CLK-01 entry; every other field above has its own entry.
+
+**`UnknownInventoryImpact`** †: `{status: "unknown", reason: str, source: Source, supporting_inputs: list[SupportingInput]}`. This is produced by the caller, never by the Clock, when *A* is unknown (FR-TRN-03, AC-34). It is a placeholder (§8.3): `supporting_inputs` is non-empty and names the cause, such as the unknown arrival (T-4b, owner decisions 2026-10-31).
+
+**Per-output inputs (M7 batch 7B-2).** Each Clock value's trace entry lists exactly the data inputs the kernel reads for it, on the code path taken (spec §7.1), and its `source` is propagated over them:
+
+| Output | Inputs |
+|--------|--------|
+| `horizon` | Day *A* |
+| `projection` | Day *A* and the day of every receipt (the receipt filter); opening inventory, daily demand, and in-horizon receipt quantities when the horizon is not empty |
+| `ignored_receipts` | The receipt filter, and the quantity of each ignored receipt |
+| `days_of_cover` | Opening inventory and daily demand; only daily demand when it is 0 |
+| `breach_day` | The projection (run output); safety stock when the horizon is not empty |
+| `stockout_day`; `uncovered_days`, `total_unmet_demand`, `min_end_of_day_inventory` | The projection (run output) |
+| `last_fully_covered_day` | The horizon (run output); the stock-out day (run output) when the horizon is not empty |
+| `extra_to_avoid_stockout`, `prevents_stockout` | The receipt filter and the projection's flows (`S(d)` as an intermediate value) |
+| `extra_to_maintain_safety_stock`, `maintains_safety_stock` | As above, plus safety stock when the horizon is not empty (`K(d)` as an intermediate value) |
+
+An ignored receipt's day is read (it decides the receipt is ignored), but its quantity only by `ignored_receipts`. The record-level `source` of `InventoryImpact` is propagated over every input of the request, which equals the propagation over its entries' sources.
 
 ### 5.5 Invariants (must be tested)
 
@@ -817,9 +870,8 @@ Pure library, called by the analyzer. It calls the Stock-out Clock as a pure fun
 | Field | Type | Notes |
 |-------|------|-------|
 | `status` † | `Literal["candidates_present", "no_candidates"]` | `no_candidates` is not an error (FR-REC-06) |
-| `candidates` | `list[CandidateEvaluation]` | All candidates, including unranked ones |
+| `candidates` | `dict[Key, CandidateEvaluation]` | All candidates, including unranked ones, keyed by `candidate_id` (L-1, owner decisions 2026-10-31). Presentation order: `candidate_id` by code point, or, in the ranked view, `rank` and then unranked candidates by `candidate_id` (PO-1) |
 | `cost_comparability` | `{comparable: bool, currencies: list[CurrencyCode], note: str \| None}` | If more than one currency: `comparable = false`, cost treated as unknown for ranking, and the note "costs not comparable: multiple currencies; no conversion in MVP" (spec §9.4, FR-REC-07) |
-| `trace` | `list[TraceEntry]` | Includes ranking-key values (FR-TRC-02) |
 
 **`CandidateEvaluation`**
 
@@ -838,7 +890,7 @@ Pure library, called by the analyzer. It calls the Stock-out Clock as a pure fun
 | `resulting_total_unmet_demand` | `TracedValue[InventoryUnits]` | |
 | `cost` | `TracedValue[Money]` | |
 | `ranking_key_values` † | `{k1_prevents_stockout: bool, k2_maintains_safety_stock: bool, k3_total_unmet: int, k4_arrival_day: int, k5_cost: int \| "unknown", k6_candidate_id: str} \| None` | Recorded for traceability (FR-TRC-02) |
-| `rank` | `int \| None` | 1-based; `null` when not ranked |
+| `rank` | `int \| None` | 1-based; `null` when not ranked. Traced by `REC-RANK-07` for every candidate, `null` included (R-1) |
 
 ### 6.5 Ranking contract (unchanged)
 
@@ -854,6 +906,25 @@ Order by, in sequence (FR-REC-04, `CLAUDE.md` §5):
 Rule IDs `REC-RANK-01` to `REC-RANK-06` name these six keys in order, and `REC-SELECT-01` names the recommendation rule, all with version `recovery-planner-v1` (spec §10.7; C-11 resolved).
 
 Ranking happens before compliance and never removes a candidate. Candidates that cannot be evaluated are listed with `rank = null` (FR-REC-05).
+
+**`REC-RANK-07`, rank assignment** (R-1, owner decisions 2026-10-31; version `recovery-planner-v1`). It records every candidate's `rank`, in one of two branches:
+
+- **Ranked:** an evaluable candidate gets its 1-based place in the lexicographic order of `REC-RANK-01` to `REC-RANK-06`. Its entry reads the six ranking-key values of every evaluable candidate.
+- **Not ranked:** a candidate that cannot be evaluated gets `rank = null`. Its entry reads only the cause of non-evaluability (the unknown TT-09 entry, the mode-selection fact, or the unknown baseline arrival), and no other candidate's keys. No other rank changes.
+
+A traced `null` (a registered rule was applied and its defined result is `null`, as here) differs from a placeholder (the rule that would produce the value was not applied): an unevaluable candidate's `ranking_key_values`, `resulting_*` values, and `inventory_impact` are placeholders (§8.3).
+
+The planner's trace entries, ranking-key values included (FR-TRC-02), are in `Run.trace` (L-2).
+
+**Contract-facing path (M7 batch 7B-5): transport candidates only.** Implemented in `app/models/recovery.py`, `app/recovery/trace.py`, and `app/recovery/boundary.py`:
+
+- **Inputs.** `scheduled_receipts` are `ClockReceipt`s, so each day and quantity has its own reference (C-10). `supply_options` is not modelled until P-25 and C-05 define the supply-option attributes and reference kind; a supply-option candidate is refused (SUP-1). The kernel reads each contract `TransportEstimate` through a view of the fields it uses.
+- **Evaluable candidates.** The inventory impact is the Stock-out Clock's (CLK-01 to CLK-08) under the candidate's prefix, with the alternative's TT-09 arrival as *A*, read as a run output. The arrival, the cost, the flags, and the `resulting_*` values are aliases of the TTCE and Clock values.
+- **Candidates that cannot be evaluated.** `inventory_impact` is an `UnknownInventoryImpact`, and the `resulting_*` values are placeholders, both naming the cause: unknown for unknown transit (the TT-09 output), not applicable for an excluded alternative (the exclusion's inputs). An excluded alternative's arrival and cost are its not-applicable placeholders.
+- **REC-RANK-05** (`cost_comparability`) reads every candidate's evaluability and every evaluable candidate's cost total.
+- **REC-RANK-01 to REC-RANK-06** read, in turn: the impact's `prevents_stockout`, `maintains_safety_stock`, and `total_unmet_demand`; the alternative's arrival; its cost total and the comparability; and the route profile's `profile_id` (from the TTCE request).
+- **REC-RANK-07.** A ranked rank reads the six keys of every ranked candidate and records the order. An unranked rank reads only the cause and records `not_ranked_reason`.
+- **Blocked.** With no candidates (TF-1 V14), cost comparability reads no data input, so the `PlannerResult` is refused (D-E2, §1.6). `REC-SELECT-01` is built in `app/recovery/selection.py` (batch 7B-6, §7.4).
 
 ### 6.6 Errors
 
@@ -917,13 +988,25 @@ Expected ambient per leg comes from the climate profile for the selected season,
 | Field | Type | Notes |
 |-------|------|-------|
 | `candidate_id` | `str` | |
-| `rule_results` | `list[RuleResult]` | All nine, every time (FR-GDP-02) |
-| `compliant` | `bool` | True only if every applicable rule passes (FR-GDP-03) |
+| `rule_results` | `dict[Key, RuleResult]` | All nine, every time (FR-GDP-02), keyed by `rule_id`; each traced by its GDP rule. Presentation order: the pack's declared rule order (PO-1) |
+| `compliant` | `bool` | True only if every applicable rule passes (FR-GDP-03). Traced by `CMP-AGG-01`, version `compliance_engine_version` (G-1, G-1v, owner decisions 2026-10-31), which reads the rule results; `REC-SELECT-01` reads this value |
 | `compliance_status` † | `Literal["compliant", "non_compliant", "not_evaluated_user_declared"]` | The third value is **Should** only (FR-CMP-04) |
-| `rule_pack_id`, `rule_pack_version`, `rule_set_version` | `str` | FR-GDP-05; **C-09** |
-| `trace_ids` | `list[Id]` | |
+| `rule_pack_id`, `rule_pack_version`, `rule_set_version` | `str` | FR-GDP-05. Distinct: the rule-definitions version and the threshold-config version (C-09, owner decision 2026-10-31) |
 
 **`RuleResult`**: `{rule_id: str, passed: bool, reason: str}` (FR-GDP-02). The reason `insufficient_data` is mandatory for missing inputs (FR-GDP-04). Other reasons are free text; a reason-code vocabulary is **P-29**.
+
+**Contract-facing path (M7 batch 7B-6): transport subjects only.** Implemented in `app/models/compliance.py`, `app/compliance/trace.py`, `app/compliance/boundary.py`, and `app/compliance/rules.py`:
+
+- **Inputs** (same design as the TTCE request, owner-confirmed in batch 7B-4):
+  - the route profile, TCUs, carriers, and nodes are records with one record-level `ref`, `basis`, and `source`;
+  - handling hours, expected ambient, the declared excursions (one list-valued input), the shipment flags, and the regulatory profile are `InputValue`s; "unknown" becomes the kernel's missing value, so the rule fails with `insufficient_data`;
+  - `tcu_usage` holds the TTCE's TT-10 `TracedValue`s, keyed by TCU. Any unknown or placeholder value makes the usage unknown, so GDP-TRANSIT-01 fails with `insufficient_data` (FR-GDP-04);
+  - a subject must match its route profile leg for leg: TCU, carrier, and arrival node.
+- **Per-rule inputs.** Each GDP rule result lists the data its rule reads (see the `compliance/trace.py` docstring): the TCU, carrier, or node links of each leg through the route profile; the record fields compared; the leg values; the excursions; the flags; and the TT-10 usage, read as run outputs, or a placeholder's cause. An alternative with no legs reads the profile's empty leg list.
+- **Thresholds** are `config` inputs with `id` = the pack's `rule_set_version`, the threshold's path (for example `/thresholds/product_min_c`), and the exact value read (C-09). For `gdp_cold_chain_demo` v2 only, their basis is `assumption`: the thresholds are illustrative model assumptions, not verified regulatory requirements (owner decision 2026-10-31). Another pack's thresholds are refused until the owner approves a basis; this is not a convention. Config is excluded from source propagation.
+- **Versions.** GDP entries carry `rule_pack_version`. `CMP-AGG-01` (version `compliance-engine-v1`) reads every rule result and the regulatory profile, and records the failing rules.
+- **REC-SELECT-01** (`app/recovery/selection.py`) reads every candidate's rank and, in rank order, the `compliant` of each ranked candidate up to and including the one selected; an unranked candidate is never read. A `null` recommendation is a traced null.
+- **Supply-option subjects** wait on P-25 and C-05.
 
 ### 7.5 Rule set: `gdp_cold_chain_demo` v2 (unchanged)
 
@@ -996,12 +1079,30 @@ Pure logic, called by the orchestrator. The orchestrator persists variants and r
 | `trace` | `list[TraceEntry]` | |
 | `dossier` | `Dossier` | Whether every run carries one is **C-02** |
 | `dossier_version` | `str` | SHA-256 (§10) |
-| `changed_outputs` | `list[str]` | Relative to the variant's previous run. Key format is **P-07**. |
+| `changed_outputs` | `list[JsonPointer]` | Relative to the variant's previous run; RFC 6901 pointers into the run's outputs (P-07). |
 | `created_by` | `Id` | |
 | `created_at` | `UtcTimestamp` | |
 | `replay_of` | `Id \| None` | **Should** |
 
-**`RunOutputs`** †: `{analyzer_output: AnalyzerRunOutput, compliance_results: list[ComplianceResult], recommended_candidate_id: str | None, recommendation_rule: "highest_ranked_compliant"}`.
+**`RunOutputs`** †: `{derived_inputs: dict[Key, TracedValue], analyzer_output: AnalyzerRunOutput, compliance_results: dict[Key, ComplianceResult], recommended_candidate_id: Key | None, recommendation_rule: "highest_ranked_compliant"}`. `derived_inputs` holds each active derived fact's value, keyed by input name (one active derived fact per name), traced by `SEN-DER-01` at `/derived_inputs/<name>`; it is empty when no fact is derived (owner decision 2026-10-31). Implemented as `app/models/run_outputs.py::RunOutputs` (M8 batch 8A): every candidate has exactly one compliance result, keyed by its own ID and from the selected pack; the recommendation is a candidate or `null`. Without a route plan, `baseline_arrival` taken from a derived fact is an alias of its `derived_inputs` position. `recommended_candidate_id` is traced by `REC-SELECT-01`, `null` included; when non-null it is the highest-ranked candidate whose `compliant` is true.
+
+**Run-output layout and trace coverage** (owner decisions 2026-10-31: L-1, L-2, N-1, PO-1, T-1 to T-4c, Q-1, CID-1, SUP-1, AC-1). Implemented in `app/models/output_layout.py`, `app/traces/builder.py`, and `app/traces/positions.py`.
+
+1. **One trace.** `Run.trace` is the only trace collection; engine results carry none.
+2. **Keyed or ordered.** Collections whose membership depends on the inputs are objects keyed by the member's own ID: alternatives, candidates, compliance results, rule results, TCU usage, unavailable modes, and leg adjustments (by rule, then cause). Each key equals the member's ID and is non-empty. Sequences fixed by reference data or the horizon are arrays with 0-based indices: legs, projection rows, and cost items. Array pointers are used only where indices stay stable under edits apart from members added or removed at the end.
+3. **Presentation order** is defined explicitly, never by JSON serialization or insertion order: alternatives, candidates, compliance results, and unavailable modes by ID in code-point order (P-21, P-27); the ranked view by `rank`, then unranked candidates by ID; rule results in the selected pack's declared order; TCUs by the first leg that uses them; adjustments by `sequence`.
+4. **Position classes.** Every run-output position that holds a value is exactly one of:
+   - **traced:** produced by the trace entry whose `output_ref` is this position; a traced `TracedValue` carries that entry's `trace_id`, `source`, and inputs;
+   - **alias:** an exact copy of a traced position, with that position's `trace_id`; one hop only (for example a candidate's `arrival_day` and `cost`, its `resulting_*` values, `baseline_arrival` from the TTCE);
+   - **direct input echo:** a direct input value with `trace_id = null` and exactly one fact, quote, profile-parameter, or evidence input with no rule (for example `baseline_arrival` from a fact, or a `travel_hours` not derived by TT-00); no calculation trace is invented;
+   - **intermediate value:** equal to a named intermediate value of one entry (for example a leg's `start_hour`);
+   - **placeholder:** a value never computed, because something it needs is unknown or not applicable: `basis = "unknown"` with a reason, or `null_meaning = "not_applicable"`; `trace_id = null`; at least one input naming the cause, failing closed otherwise (D-E2 open). A `run_output` reference never targets a placeholder; a rule that needs one references its cause.
+
+   Everything else is metadata (IDs, statuses, reasons, notes, constants, versions). A traced `null` (a rule was applied and its defined result is `null`, such as `rank` for an unevaluable candidate or a `null` recommendation) has an entry; a placeholder does not.
+5. **Coverage (FR-TRC-04, AC-1).** Run validation fails if a traced position lacks its entry, if an entry's `output_ref` is not a catalogued traced position, or if an alias, echo, intermediate value, or placeholder breaks its rule. "Every number in the dossier resolves to a trace entry" (AC-43) applies to calculated numbers; a number that repeats a direct input resolves to that input's fact, quote, or profile reference.
+6. **Candidate IDs (CID-1).** Within a run, candidate IDs are unique across transport alternatives and supply options. They are derived as `profile_id` or `option_id` (P-26, approved). A supply option whose `option_id` equals a route profile ID of the scenario is refused when it enters (`CANDIDATE_ID_CONFLICT`, 422, §12); a conflict from adapter data is `PLANNER_DUPLICATE_CANDIDATE_ID` (fail closed). A reloaded `RunOutputs` document is parsed with duplicate JSON keys rejected.
+7. **Supply options pending P-25 / C-05 (SUP-1).** Until supply-option compliance attributes and their reference kind exist, run-output validation rejects any `supply_option` candidate, with a reason naming P-25 and C-05; no compliance result is invented for one. `compliance_results` keys equal the candidate keys.
+8. **Dependent outputs (D-1).** A control's `dependent_outputs` lists rule IDs, and literal pointers only for positions without keys. For a run, they expand to every entry with a listed rule (scoped to the control's element where it has one), then every entry that reads one of those outputs, transitively, then every alias of any of them, plus the literal pointers; sorted by code point without duplicates.
 
 ### 8.4 Operations
 
@@ -1145,6 +1246,21 @@ Pure, called by the orchestrator after compliance evaluation and recommendation 
 | `audit_history` | `list[AuditEntry]` | Yes, for section 10. Excluded from the hash (C-01, approved: architecture ADR-09B) |
 | `now` | `UtcTimestamp` | Yes |
 
+**M7 form (owner decision 2026-10-31, "component outputs").** Until M8 builds `AnalyzerRunOutput` and M9 the `Scenario` record and the audit log, `DossierRequest` (`app/models/dossier_document.py`) carries the contract outputs that exist instead of `scenario`, `analyzer_output`, and `audit_history`:
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `scenario_type`, `scenario_subtype` | `ScenarioType`, `ScenarioSubtype \| None` | The declared type (section 1) |
+| `scenario_facts` | `list[Fact]` | The scenario's active facts (section 1) |
+| `transport_estimates` | `TtceResult \| None` | `null` without a route plan (FR-TRN-09) |
+| `transport_section_note` | `str \| None` | Given exactly when `transport_estimates` is `null` |
+| `baseline_arrival` | `TracedValue` | The current plan's *A* |
+| `baseline_impact` | `InventoryImpact \| UnknownInventoryImpact` | Section 3 |
+| `recovery` | `PlannerResult` | Transport candidates only; supply options wait on P-25 / C-05 |
+| `compliance_results` | `dict[Key, ComplianceResult]` | Keys equal the Planner's candidate keys (FR-GDP-02) |
+
+`analyzer_claims` come from the analyzer's dossier content (`app/analyzers/transport_disruption/dossier.py::transport_dossier_claims`) and must be in sections 3 and 4. Section 10 is "Not available" until the M9 audit log exists; it is outside the hash either way (ADR-09B).
+
 ### 10.4 Output `Dossier`
 
 | Field | Type | Notes |
@@ -1157,6 +1273,10 @@ Pure, called by the orchestrator after compliance evaluation and recommendation 
 | `required_role` | `Literal["approver"]` | Section 9 |
 | `simulated_notice` | `bool` | True when any data is simulated |
 | `run_id`, `variant_id`, `generated_at` | `Id`, `Id`, `UtcTimestamp` | Excluded from the hash (C-01, approved: ADR-09B). LLM narrative and `dossier_version` itself are also excluded. |
+
+**Section content (M7).** A section's `content` holds labels, IDs, statuses, and pointers; every number is a material claim. An unavailable section has a reason and no claims. Section 1 claims numeric facts (one claim per scheduled receipt's day and quantity) and lists other facts by value; section 3 claims the baseline arrival and every impact metric, or one "Unknown" claim naming the cause; section 4 claims each alternative's transit, arrival day and hour, cost total, and applied cost lines, and each candidate's unmet demand, stock-out and breach days, and rank (not-applicable values are shown by status, not claimed; aliases are claimed once at the value they repeat); section 5 claims every rule result and the `compliant` aggregate for every candidate; section 6 claims the recommendation's rank, arrival, unmet demand, compliance, and cost with a template rationale, or a traced `null` recommendation; section 7 claims each other candidate's rank and says why it was not chosen (not ranked, not compliant, or the deciding ranking key).
+
+**Claim IDs (owner decision 2026-10-31).** `claim_id` = `cl-` plus the first 32 hex digits of SHA-256 of the UTF-8 string `"{section}|{key}"` (`claim_id_for`), where the key is stable per claim (for example `ALT-AIR/arrival_day`). Claims sit in the hashed sections, so identical runs must give identical IDs (AC-39). Like trace IDs (T-1), claim IDs are deliberately derived from content: an approved exception to ADR-25.
 
 Section 8 must list:
 
@@ -1173,7 +1293,7 @@ Section 8 must list:
 |-------|------|----------|------|
 | `claim_id` | `Id` | Yes | |
 | `section` | `int` (1, 3, 4, 5, 6, or 7) | Yes | Material claims are in sections 1 and 3–7 (spec §7.7) |
-| `kind` | `str` | Yes | Number, date, time, quantity, cost, duration, compliance result, or external-event statement. The vocabulary is **P-40**. |
+| `kind` | `ClaimKind` | Yes | Exactly the spec §7.7 list: `number`, `date`, `time`, `quantity`, `cost`, `duration`, `compliance_result`, `external_event_statement` (P-40 resolved) |
 | `text` | `str` | Yes | Template-rendered |
 | `value` | `TracedValue \| None` | Yes | When present, it fully represents the claim (rules below). |
 | `basis` | `Basis` | Yes | Mandatory (FR-DOS-02) |
@@ -1187,19 +1307,23 @@ Section 8 must list:
 2. **Value present (it fully represents the claim):** `basis`, `source`, and `supporting_inputs` equal the value's (the same list, in the same order). If the value is unknown, the claim's basis is `unknown` and its text shows "Unknown" (FR-DOS-03).
 3. **Value absent:** the claim keeps its own provenance; a derived claim needs non-empty `supporting_inputs` and `trace_ids`.
 4. **Complete references:** `trace_ids` = the value's trace entry (if any) plus every trace entry reached from the claim's inputs and those entries' inputs through `run_output` references, transitively. `fact_ids`, `evidence_ids`, and `quote_ids` = every ID of those kinds among the inputs of the claim and of every entry in that closure. Each list is sorted by Unicode code point, without duplicates.
-5. **Rejected:** a `run_output` reference that does not resolve, a `path` that differs from the resolved entry's `output_ref`, a reference to a missing trace entry, and a cycle among trace entries.
+5. **Rejected:** a `run_output` reference that does not resolve, a `path` that differs from the resolved entry's `output_ref`, a reference to a missing trace entry, two trace entries with the same `trace_id` or the same `output_ref`, and a cycle among trace entries.
 
 **`TraceEntry`** (FR-TRC-01)
 
 | Field | Type | Required |
 |-------|------|----------|
-| `trace_id` | `Id` | Yes |
+| `trace_id` | `TraceId` | Yes; equals `trace_id_for(output_ref)` (T-1, TID-1). Unique within one run's trace |
 | `source` | `Source` | Yes; propagated from `inputs` (§1.6); never `trace_workflow` |
-| `output_ref` | `str` | Yes (path format **P-07**) |
-| `rule_id` | `str` | Yes: `TT-xx`, `TC-xx`, `TQ-xx`, `GDP-xx`, `CLK-01` to `CLK-08` (spec §8.3), `REC-RANK-01` to `REC-RANK-06`, or `REC-SELECT-01` (spec §10.7) |
-| `rule_version` | `str` | Yes: `ttce-time-v1` / `ttce-cost-v1` for TTCE rules, `clock-v1` for CLK rules, `recovery-planner-v1` for REC rules, the rule-pack version for GDP rules |
-| `inputs` | `list[SupportingInput]` | Yes |
-| `intermediate_values` | `dict[str, JSON]` | Yes; may be empty |
+| `output_ref` | `JsonPointer` | Yes; RFC 6901 pointer into the run's outputs (P-07); unique within a run |
+| `rule_id` | `str` | Yes: `TT-xx`, `TC-xx`, `TQ-xx`, `GDP-xx`, `CLK-01` to `CLK-08` (spec §8.3), `REC-RANK-01` to `REC-RANK-07` or `REC-SELECT-01` (spec §10.7), `CMP-AGG-01` (spec FR-GDP-03), or `SEN-DER-01` (spec FR-SEN-11) |
+| `rule_version` | `str` | Yes: `ttce-time-v1` for TT rules, `ttce-cost-v1` for TC rules, `ttce-quote-v1` for TQ rules, `clock-v1` for CLK rules, `recovery-planner-v1` for REC rules, `compliance-engine-v1` for `CMP-AGG-01`, `sen-derivation-v1` for `SEN-DER-01`, and for GDP rules the selected pack's `rule_pack_version` (e.g. `v2`). A GDP entry lists the thresholds it applied as `config` inputs whose `id` is the pack's `rule_set_version`, so a threshold change shows in every affected entry; config is excluded from source propagation (C-09, owner decision 2026-10-31) |
+| `inputs` | `list[SupportingInput]` | Yes; sorted by (`ref.kind`, `ref.id`, `ref.path`) in code-point order, without duplicates |
+| `intermediate_values` | `dict[str, JSON]` | Yes; may be empty. JSON without floats at any depth; lists, never tuples |
+
+**Building the trace** (owner decisions 2026-10-31: T-1, REG-1). `build_trace` turns trace mappers' drafts (`TraceDraft`: a trace entry without `trace_id` and `source`) into `Run.trace`, in draft order, which is a topological order. It refuses an unregistered rule or a version other than the registered one; a second producer of an `output_ref`, or a trace-ID collision; a `run_output` input whose `id` is not `trace_id_for(path)` or whose output was not produced by an earlier draft (so forward, self, and cyclic references cannot be built); and duplicate inputs. It propagates the source over the inputs (§1.6): a `run_output` input has its producer's source, `config` inputs are excluded, and every other input's source must be supplied, never assumed; an empty set fails closed (D-E2).
+
+**Rule-version registry (REG-1).** Built once per run from the components' code constants (`RuleTable`s) and the selected rule pack, never from request content, environment variables, or LLM output. Every rule ID has exactly one owner (`ttce-time`, `ttce-cost`, `ttce-quote`, `clock`, `recovery-planner`, `compliance-engine`, `scenario-interpreter`, or the selected rule pack); each owner's version must equal the version the run records in `VersionSet`; exactly one rule pack is selected per run. GDP rules join the registry through the selected pack, versioned by its `rule_pack_version` and checked against that pack's entry in `VersionSet.rule_packs` (C-09, owner decision 2026-10-31).
 
 ### 10.5 Output `DossierValidation`
 
@@ -1224,6 +1348,7 @@ Section 8 must list:
 | The recommendation equals the highest-ranked compliant candidate, or `null` (`invalid_recommendation`) | FR-DOS-04 |
 | A claim with a value has the value's `basis`, `source`, and `supporting_inputs` | P-51 (2026-10-31) |
 | Every claim's references equal the complete transitive closure, sorted, with no unresolved dependency or cycle (`invalid_reference`, `missing_trace`) | FR-DOS-02; D-F (2026-10-31) |
+| A derived fact is read through its `SEN-DER-01` trace entry, never by its fact ID; a claim whose `fact_ids` include a derived fact bypasses its derivation (`missing_trace`). A derived fact with no entry blocks the dossier (`DossierBlocked`) | FR-DOS-02, FR-SEN-11 (owner decision 2026-10-31) |
 
 ### 10.7 Failure behavior
 
@@ -1404,6 +1529,7 @@ All codes are † (Recommended names). Statuses follow architecture §9.4.
 | `IDEMPOTENCY_CONFLICT` | 409 | Same `scenario_id`, different content | FR-SEN-14 |
 | `OPEN_DECISION_EXISTS` | 409 | Non-terminal decision exists for the shipment | FR-SEN-15 |
 | `STALE_DOSSIER_VERSION` | 409 | Approval references an old version | FR-ORC-04 |
+| `CANDIDATE_ID_CONFLICT` | 422 | A supply option's `option_id` equals a route profile ID of the scenario (§8.3 rule 6). `field` names the option, e.g. `candidate_options.2.option_id`; the message names both IDs and their sources. Raised by `validate_edits` and by baseline workspace creation; nothing is committed and the refusal is audited | CID-1, P-26 (owner decisions 2026-10-31) |
 | `VARIANT_LOCKED` | 409 | Edit to a locked decision variant | FR-WS-15 |
 | `CONCURRENT_MODIFICATION` | 409 | Lost a race | FR-ORC-09 |
 | `INVALID_TRANSITION` | Pending (**P-43**) | Transition not in spec §7.8 | FR-ORC-02 |
@@ -1427,8 +1553,8 @@ All codes are † (Recommended names). Statuses follow architecture §9.4.
 | P-03 | Capacity % range | Bounds | Integer 0–100 |
 | P-04 | Currency validation | ISO list vs. pattern | Three-letter uppercase pattern for the MVP |
 | P-05 | Unknown vs. "does not occur" representation | Envelope shape | **Approved by owner:** `TracedValue` as in §1.3, including `null_meaning`. Recorded in spec §7.1 and `CLAUDE.md` §8.1. |
-| P-06 | Unit vocabulary | Unit strings for facts and values | Small fixed set: `inventory_units`, `hours`, `day`, `kg`, `celsius`, `minor_units`, `basis_points` |
-| P-07 | Output paths | Format for `changed_outputs`, `dependent_outputs`, `output_ref`, and `InputRef.path` | Dot-separated JSON paths with candidate IDs as keys |
+| P-06 | Unit vocabulary | Unit strings for facts and values | **Approved by the owner:** the fixed set `inventory_units`, `hours`, `day`, `kg`, `celsius`, `minor_units`, `basis_points` (owner confirmation 2026-10-31; no earlier written record of the approval was found in the repo). `day` is the one day unit, for day numbers and for counts of days alike (never `days`); a fact's claim kind (date or duration) comes from its analyzer schema field type, not its unit. |
+| P-07 | Output paths | Format for `changed_outputs`, `dependent_outputs`, `output_ref`, and `InputRef.path` | **Approved by owner (2026-10-31):** RFC 6901 JSON Pointer (`JsonPointer`, §1.2). Replaces the dot-path recommendation, which was ambiguous for IDs containing dots. |
 | P-08 | Version strings | `analyzer_version`, `clock_conventions_version`, dataset version value | **`clock_conventions_version = clock-v1` approved by the owner (2026-10-31).** Still recommended: `transport_disruption-v1`; dataset version from its manifest |
 | P-09 | Unmapped facts | Field to mark them | `mapping_status` |
 | P-10 | Keyword table | File structure | List of `{phrase, type, subtype}` with a version |
@@ -1442,12 +1568,12 @@ All codes are † (Recommended names). Statuses follow architecture §9.4.
 | P-18 | `required_data` | Request structure | List of entity type + IDs |
 | P-19 | Leg references | Stable leg identifier for excursions and overrides | 1-based leg index within the profile |
 | P-20 | Quote-to-alternative link | Field name | `profile_id` |
-| P-21 | Output ordering | Order of alternatives and candidates in outputs | Ascending by ID |
+| P-21 | Output ordering | Order of alternatives and candidates in outputs | **Approved by owner (2026-10-31), as presentation order (PO-1):** ascending by ID in code-point order, defined explicitly (§8.3) and never taken from JSON serialization |
 | P-22 | Partial timelines | Shape when transit becomes unknown mid-route | Known legs filled; later legs `null`; reason given |
 | P-23 | Quote validity window | Inclusive or exclusive bounds | Inclusive both ends |
 | P-24 | Zero-quantity receipts | Valid or not | Allow 0 (non-negative per FR-CLK-02) |
 | P-25 | Supply-option compliance attributes | Field names for the nine rules | Define per rule in the rule-pack config |
-| P-26 | Candidate IDs | Derivation | `profile_id` or `option_id`; uniqueness enforced |
+| P-26 | Candidate IDs | Derivation | **Approved by owner (2026-10-31):** `profile_id` or `option_id`; unique across both (CID-1, §8.3) |
 | P-27 | Candidate-ID ordering | Collation | **Approved by owner (2026-10-31):** Unicode code-point order; never insertion order or locale collation |
 | P-28 | Rule-pack config file | Structure | JSON with pack ID, version, thresholds, rule list |
 | P-29 | Rule reason codes | Vocabulary beyond `insufficient_data` | Small enum per rule plus free text |
@@ -1461,7 +1587,7 @@ All codes are † (Recommended names). Statuses follow architecture §9.4.
 | P-37 | Verifying simulated evidence | Status code | 422 |
 | P-38 | Values linked only to simulated evidence | Resulting basis | `simulated` |
 | P-39 | Superseded evidence | Whether it counts toward basis | Only current records count |
-| P-40 | Material-claim kinds | Vocabulary | The spec §7.7 list as an enum |
+| P-40 | Material-claim kinds | Vocabulary | **Resolved (2026-10-31, owner-directed):** `ClaimKind` = exactly the spec §7.7 list (`number`, `date`, `time`, `quantity`, `cost`, `duration`, `compliance_result`, `external_event_statement`) |
 | P-41 | Stuck pre-approval decisions | Exit transition | Spec decision needed (architecture ADR-22) |
 | P-42 | Unknown IDs | Status | 404 (architecture ADR-16) |
 | P-43 | Status codes for invalid transition, candidate not in dossier, dossier-invalid edit | Codes | 409, 422, 422 |
@@ -1490,8 +1616,8 @@ These are identified, not resolved.
 | C-06 | The spec uses the literal `unknown` for inputs and statuses and `null` for "does not occur", without a single representation | Spec §7.6, §8.1, §9.5 | **Resolved:** P-05 approved; recorded in spec §7.1 and `CLAUDE.md` §8.1 |
 | C-07 | Approving a non-compliant candidate returns "403 or 422" | EC-ORC-01 | One code must be chosen (architecture ADR-15) |
 | C-08 | Every output needs a formula or rule ID in its trace, but Stock-out Clock rules have no IDs | FR-TRC-01, FR-TRC-04 vs. spec §8 | **Resolved** (2026-10-31): owner approved `CLK-01` to `CLK-08` with rule version `clock-v1` (spec §8.3, `CLAUDE.md` §3.3). |
-| C-09 | `rule_set_version` (FR-GDP-05) vs. rule-pack `version` (FR-CMP-01) | Spec §10.8 | Whether these are the same string is unclear |
-| C-10 | FR-API-20 and AC-11 require `source` on every record, but the `Source` values name only originating systems, not TRACE itself | Spec §7.1 vs. FR-API-20, NFR-07, AC-11 | **Resolved (2026-10-31):** direct vs. propagated source with complete data dependencies; `trace_workflow` for workflow-only records (AC-11 amended); decision record and pure state-transition audit entries use `trace_workflow` (§1.6). Open: D-E2, SAP precedence, LLM-proposed facts. |
+| C-09 | `rule_set_version` (FR-GDP-05) vs. rule-pack `version` (FR-CMP-01) | Spec §10.8 | **Resolved (owner, 2026-10-31):** distinct strings, both recorded; the pack version identifies the rules, `rule_set_version` the thresholds. GDP-* trace entries carry `rule_pack_version` and list their thresholds as `config` inputs identified by `rule_set_version` |
+| C-10 | FR-API-20 and AC-11 require `source` on every record, but the `Source` values name only originating systems, not TRACE itself | Spec §7.1 vs. FR-API-20, NFR-07, AC-11 | **Decided (2026-10-31), except D-E2:** direct vs. propagated source with complete data dependencies; `trace_workflow` for workflow-only records (AC-11 amended); decision record and pure state-transition audit entries use `trace_workflow` (§1.6). D-E2 open (M2–M5 finding recorded; revisit in M8; non-blocking). Separate and open: SAP precedence, LLM-proposed facts. |
 | C-11 | FR-TRC-01 needs a rule ID for every output, and FR-TRC-02 ends the recommendation trace at a "selection rule", but no document defined IDs for the six ranking keys or the selection rule | FR-TRC-01, FR-TRC-02, AC-43 vs. spec §10.7, `CLAUDE.md` §5 | **Resolved** (2026-10-31): owner approved `REC-RANK-01` to `REC-RANK-06` (the FR-REC-04 keys in order) and `REC-SELECT-01` (highest-ranked compliant candidate, or `null`), with rule version `recovery-planner-v1`, recorded as the required `VersionSet.recovery_planner_version` (spec §10.7, `CLAUDE.md` §5). |
 
 ---

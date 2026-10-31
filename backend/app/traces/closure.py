@@ -5,11 +5,12 @@ A `run_output` reference names the producing trace entry by `trace_id`; its
 trace and its supporting inputs, every reachable trace entry is followed
 transitively, collecting trace IDs and every fact, evidence, and quote ID among
 their inputs. Lists are sorted by Unicode code point. A missing entry, a path
-mismatch, a duplicate trace ID, or a cycle is an error; errors are returned in
-sorted order, never raised.
+mismatch, a duplicate trace ID, two entries for one output_ref, or a cycle is
+an error; errors are returned in sorted order, never raised. `entries` must be
+exactly one run's trace: a `run_output` reference carries no run ID.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from app.models.dossier import ClaimReferences
@@ -30,10 +31,15 @@ def resolve_reference_closure(
 ) -> ReferenceClosure:
     errors: set[str] = set()
     by_id: dict[str, TraceEntry] = {}
+    producers: dict[str, list[str]] = {}
     for entry in entries:
         if entry.trace_id in by_id:
             errors.add(f"duplicate trace entry {entry.trace_id!r}")
         by_id[entry.trace_id] = entry
+        producers.setdefault(entry.output_ref, []).append(entry.trace_id)
+    for output_ref, trace_ids in producers.items():
+        if len(trace_ids) > 1:  # one output, one producing entry (FR-TRC-04)
+            errors.add(f"output_ref {output_ref!r} is produced by more than one trace entry: {sorted(trace_ids)}")
 
     found: dict[str, set[str]] = {kind: set() for kind in _DIRECT_KINDS}
     traces: set[str] = set()
@@ -81,3 +87,15 @@ def resolve_reference_closure(
         ),
         (),
     )
+
+
+def closure_resolver(
+    entries: Sequence[TraceEntry],
+) -> Callable[[str | None, Sequence[SupportingInput]], tuple[ClaimReferences | None, tuple[str, ...]]]:
+    """The resolver the Dossier Builder and Validator are given; `app.dossier` does not import `app.traces`."""
+
+    def resolve(value_trace_id: str | None, inputs: Sequence[SupportingInput]) -> tuple[ClaimReferences | None, tuple[str, ...]]:
+        closure = resolve_reference_closure(value_trace_id=value_trace_id, inputs=inputs, entries=entries)
+        return closure.references, closure.errors
+
+    return resolve

@@ -42,8 +42,9 @@ def test_any_iterable_is_accepted() -> None:
     assert propagate_source((U,)) is U
 
 
-def test_no_contributing_inputs_is_not_decided() -> None:
-    with pytest.raises(ValueError, match="without a data origin is not decided"):
+def test_no_contributing_inputs_fails_closed() -> None:
+    # No source is invented for a result without data inputs (D-E2 open until the M8 analyzer paths are inspected).
+    with pytest.raises(ValueError, match="none is invented"):
         propagate_source([])
 
 

@@ -77,7 +77,7 @@ def test_ec_sen_09_assumption_for_delay_days_gives_a_derived_arrival() -> None:
     s = scenario_of(interpret(raw(structured_facts=without("new_arrival_day", **fact("original_arrival_day", 9, "day")))))
     q = question(s, "current_plan_arrival")
     assert "new_arrival_day or original_arrival_day + delay_days or current_node" in q.prompt
-    updated = scenario_of(answer(s, (_Answer(q.question_id, "assumption", {"delay_days": {"value": 6, "unit": "days"}},
+    updated = scenario_of(answer(s, (_Answer(q.question_id, "assumption", {"delay_days": {"value": 6, "unit": "day"}},
                                              rationale="carrier estimate"),)))
     (delay,) = usable(updated, "delay_days")
     assert (delay.value, delay.basis, delay.assumption_kind, delay.rationale) == (6, Basis.ASSUMPTION, AssumptionKind.USER, "carrier estimate")
@@ -89,9 +89,9 @@ def test_ec_sen_09_assumption_for_delay_days_gives_a_derived_arrival() -> None:
 def test_derived_arrival_is_withdrawn_when_an_operand_is_answered_unknown() -> None:
     s = scenario_of(interpret(raw(structured_facts=without("new_arrival_day", **fact("original_arrival_day", 9, "day")))))
     q = question(s, "current_plan_arrival")
-    s = scenario_of(answer(s, (_Answer(q.question_id, "value", {"delay_days": {"value": 6, "unit": "days"}}),)))
+    s = scenario_of(answer(s, (_Answer(q.question_id, "value", {"delay_days": {"value": 6, "unit": "day"}}),)))
     assert [f.value for f in usable(s, "new_arrival_day")] == [15]
-    adapter_ctx = context(adapter_facts=(adapter_fact("delay_days", 2, "days"),), ids=id_generator("d"))
+    adapter_ctx = context(adapter_facts=(adapter_fact("delay_days", 2, "day"),), ids=id_generator("d"))
     conflicted = scenario_of(answer(s, ctx=adapter_ctx))
     assert usable(conflicted, "new_arrival_day") == []  # operands in conflict: no derived value
     assert [c.input_name for c in conflicted.conflicts] == ["delay_days"]
@@ -124,7 +124,7 @@ def test_group_answer_with_one_complete_option() -> None:
 
 @pytest.mark.parametrize("value", [{"current_node": {"value": "N-1"}}, {"new_arrival_day": 20}, 20, {},
                                    {"new_arrival_day": {"value": 20, "unit": "day"}, "current_node": {"value": "N"}},
-                                   {"delay_days": {"value": 6, "unit": "days"}}])  # original_arrival_day is not present
+                                   {"delay_days": {"value": 6, "unit": "day"}}])  # original_arrival_day is not present
 def test_group_answer_must_be_exactly_one_option(value: Any) -> None:
     s = missing_one("new_arrival_day")
     assert errors_of(answer(s, (_Answer(question(s, "current_plan_arrival").question_id, "value", value),)))
@@ -135,7 +135,7 @@ def test_group_answer_must_be_exactly_one_option(value: Any) -> None:
 
 def ec_sen_07() -> _Scenario:
     return scenario_of(interpret(raw(structured_facts={**COMPLETE, **fact("new_arrival_day", 12, "day"),
-                                                        **fact("original_arrival_day", 8, "day"), **fact("delay_days", 5, "days")})))
+                                                        **fact("original_arrival_day", 8, "day"), **fact("delay_days", 5, "day")})))
 
 
 def test_answering_a_conflict_resolves_it_and_the_answer_wins() -> None:

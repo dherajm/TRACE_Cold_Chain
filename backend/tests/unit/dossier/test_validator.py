@@ -15,6 +15,7 @@ from app.dossier.validator import (
     validate_dossier_structure,
 )
 from app.models.dossier import ClaimReferences, MaterialClaim
+from app.models.traces import trace_id_for
 
 ALL_CODES = [
     "missing_basis",
@@ -217,38 +218,41 @@ def test_any_failure_is_never_reported_as_valid(inputs: tuple[Any, ...]) -> None
 
 # --- D-F: claim references equal the transitive closure ---------------------------
 
+TR_A, TR_C, TR_Z = (trace_id_for(p) for p in ("/alt/arrival_day", "/alt/stockout_day", "/alt/z"))
+
 
 
 def material_claim(trace_ids: list[str], fact_ids: list[str]) -> MaterialClaim:
+    trace_ids = sorted(trace_ids)
     return MaterialClaim.model_validate({
         "claim_id": "clm-7", "section": 4, "kind": "quantity", "text": "Unmet demand: 0", "value": None,
         "basis": "derived", "source": "simulated",
-        "supporting_inputs": [{"ref": {"kind": "run_output", "id": "tr-c", "path": "alt.stockout_day"},
+        "supporting_inputs": [{"ref": {"kind": "run_output", "id": TR_C, "path": "/alt/stockout_day"},
                                "basis": "derived", "value": 13, "rule_ids": ["CLK-06"]}],
         "references": {"fact_ids": fact_ids, "evidence_ids": [], "quote_ids": [], "trace_ids": trace_ids},
     })
 
 
 def closure(trace_ids: list[str], fact_ids: list[str]) -> ClaimReferences:
-    return ClaimReferences(fact_ids=fact_ids, evidence_ids=[], quote_ids=[], trace_ids=trace_ids)
+    return ClaimReferences(fact_ids=fact_ids, evidence_ids=[], quote_ids=[], trace_ids=sorted(trace_ids))
 
 
 def test_claim_references_matching_the_closure_pass() -> None:
-    assert _check_claim_references(material_claim(["tr-a", "tr-c"], ["f-1"]), closure(["tr-a", "tr-c"], ["f-1"]), ()) == []
+    assert _check_claim_references(material_claim([TR_A, TR_C], ["f-1"]), closure([TR_A, TR_C], ["f-1"]), ()) == []
 
 
 def test_missing_upstream_trace_is_missing_trace() -> None:
-    found = _check_claim_references(material_claim(["tr-c"], ["f-1"]), closure(["tr-a", "tr-c"], ["f-1"]), ())
+    found = _check_claim_references(material_claim([TR_C], ["f-1"]), closure([TR_A, TR_C], ["f-1"]), ())
     assert codes(found) == [("missing_trace", 4, "clm-7")]
 
 
 def test_missing_or_extra_ids_are_invalid_reference() -> None:
-    found = _check_claim_references(material_claim(["tr-a", "tr-c", "tr-z"], []), closure(["tr-a", "tr-c"], ["f-1"]), ())
+    found = _check_claim_references(material_claim([TR_A, TR_C, TR_Z], []), closure([TR_A, TR_C], ["f-1"]), ())
     assert sorted(e.code for e in found) == ["invalid_reference", "invalid_reference"]
     assert all(e.claim_id == "clm-7" and e.section == 4 for e in found)
 
 
 def test_unresolvable_closure_is_invalid_reference() -> None:
-    found = _check_claim_references(material_claim(["tr-c"], []), None, ("cycle through trace entry 'tr-c'",))
+    found = _check_claim_references(material_claim([TR_C], []), None, (f"cycle through trace entry {TR_C!r}",))
     assert codes(found) == [("invalid_reference", 4, "clm-7")]
     assert "cycle" in found[0].message

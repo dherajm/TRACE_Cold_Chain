@@ -4,14 +4,14 @@ from app.traces.builder import _CoverageGap, validate_trace_coverage
 
 
 def test_complete_traces_have_no_gaps() -> None:
-    outputs = {"alternatives.ALT-AIR.arrival_day": "tr-1", "baseline_impact.stockout_day": "tr-2"}
+    outputs = {"/alternatives/ALT-AIR/arrival_day": "tr-1", "/baseline_impact/stockout_day": "tr-2"}
     assert validate_trace_coverage(outputs, ["tr-1", "tr-2", "tr-3"]) == []
 
 
 def test_ec_trc_01_output_without_a_trace_entry_fails() -> None:
-    outputs = {"alternatives.ALT-AIR.arrival_day": "tr-1", "alternatives.ALT-AIR.cost.total": None}
+    outputs = {"/alternatives/ALT-AIR/arrival_day": "tr-1", "/alternatives/ALT-AIR/cost/total": None}
     assert validate_trace_coverage(outputs, ["tr-1"]) == [
-        _CoverageGap("alternatives.ALT-AIR.cost.total", None, "output has no trace entry"),
+        _CoverageGap("/alternatives/ALT-AIR/cost/total", None, "output has no trace entry"),
     ]
 
 

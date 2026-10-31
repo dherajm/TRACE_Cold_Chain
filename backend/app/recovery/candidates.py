@@ -9,7 +9,6 @@ unavailable modes, not here.
 
 from dataclasses import dataclass
 
-from app.engines.ttce.estimate import _Estimate
 from app.models.common import Basis, CandidateKind, EstimateStatus
 from app.recovery.inputs import (
     PLANNER_DUPLICATE_CANDIDATE_ID,
@@ -17,6 +16,7 @@ from app.recovery.inputs import (
     PlannerContractViolation,
     _PlannerRequest,
     _SupplyOption,
+    _TransportEstimateLike,
 )
 
 
@@ -36,7 +36,7 @@ class _CandidateDraft:
     cost_basis: Basis | None  # None when excluded (no estimate was made)
 
 
-def _transport_draft(estimate: _Estimate) -> _CandidateDraft:
+def _transport_draft(estimate: _TransportEstimateLike) -> _CandidateDraft:
     if estimate.status in (EstimateStatus.EXCLUDED, EstimateStatus.TRANSIT_UNKNOWN):
         reason: str | None = f"{estimate.status}: {estimate.status_reason}"
     else:

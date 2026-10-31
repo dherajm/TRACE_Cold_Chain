@@ -30,7 +30,7 @@ def raw(**changes: Any) -> dict[str, Any]:
         "source_reference": "Carrier advisory 12",
         "locator": None,
         "locator_unavailable_reason": "printed notice",
-        "claims": [{"statement": "Segment closed for 14 days", "field": "duration_days", "value": 14, "unit": "days"}],
+        "claims": [{"statement": "Segment closed for 14 days", "field": "duration_days", "value": 14, "unit": "day"}],
         "limitations": "single source",
     }
     for key, value in changes.items():

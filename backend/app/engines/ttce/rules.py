@@ -4,8 +4,13 @@ Rule IDs appear in reasons and, once traces exist (M7), in calculation traces
 (FR-TRC-01). All arithmetic is on integers (CLAUDE.md §4.2).
 """
 
+from app.models.versions import RuleTable
+
 TTCE_TIME_VERSION = "ttce-time-v1"
 TTCE_COST_VERSION = "ttce-cost-v1"
+# The quote rules TQ-01 to TQ-03 change both cost and transit, so neither model's version
+# covers them; they carry their own (V-1a, owner decision 2026-10-31).
+TTCE_QUOTE_VERSION = "ttce-quote-v1"
 
 # Transit time (spec §9.2).
 TT_00 = "TT-00"  # leg travel hours from distance and planning speed
@@ -31,6 +36,14 @@ TC_05 = "TC-05"  # total
 TQ_01 = "TQ-01"  # a valid quote replaces modelled cost, and transit if it has transit hours
 TQ_02 = "TQ-02"  # an expired quote is not used and is flagged
 TQ_03 = "TQ-03"  # a quote of unknown validity is used and listed as an uncertainty
+
+# Registry tables (REG-1): each TTCE rule family carries its own model version.
+TTCE_RULE_TABLES = (
+    RuleTable(owner="ttce-time", version=TTCE_TIME_VERSION,
+              rule_ids=[TT_00, TT_01, TT_02, TT_03, TT_04, TT_05, TT_06, TT_07, TT_08, TT_09, TT_10]),
+    RuleTable(owner="ttce-cost", version=TTCE_COST_VERSION, rule_ids=[TC_01, TC_02, TC_03, TC_04, TC_05]),
+    RuleTable(owner="ttce-quote", version=TTCE_QUOTE_VERSION, rule_ids=[TQ_01, TQ_02, TQ_03]),
+)
 
 # Spec §9.3: always listed as "not modelled".
 EXCLUDED_COST_ITEMS = (

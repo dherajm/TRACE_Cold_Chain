@@ -47,6 +47,9 @@ EXPECTED: dict[type[StrEnum], set[str]] = {
     common.OptionType: {"expedite", "alternate_supplier", "stock_transfer"},
     common.CandidateKind: {"transport_alternative", "supply_option"},
     common.Role: {"planner", "approver"},
+    common.ClaimKind: {
+        "number", "date", "time", "quantity", "cost", "duration", "compliance_result", "external_event_statement",
+    },
 }
 
 

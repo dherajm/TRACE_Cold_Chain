@@ -144,22 +144,31 @@ trace/
 │   │   │       └── dossier_content.py     # claims for dossier sections 3 and 4
 │   │   ├── engines/
 │   │   │   ├── ttce/
-│   │   │   │   ├── rules.py               # rule IDs, versions "ttce-time-v1", "ttce-cost-v1"
+│   │   │   │   ├── rules.py               # rule IDs, versions "ttce-time-v1", "ttce-cost-v1", "ttce-quote-v1"
 │   │   │   │   ├── timeline.py            # TT-00 … TT-10
 │   │   │   │   ├── cost.py                # TC-01 … TC-05
 │   │   │   │   ├── quotes.py              # TQ-01 … TQ-03
-│   │   │   │   └── estimate.py            # estimate_alternatives(), statuses
+│   │   │   │   ├── estimate.py            # _run_kernel(), statuses, preconditions
+│   │   │   │   ├── trace.py               # ttce_trace_drafts(): TT, TC, TQ drafts and their read sets
+│   │   │   │   └── boundary.py            # to_kernel_request(), run_ttce_request(), ttce_result()
 │   │   │   └── stockout/
 │   │   │       ├── rules.py               # rule IDs CLK-01 … CLK-08, version "clock-v1"
-│   │   │       └── clock.py               # project_inventory()
+│   │   │       ├── clock.py               # numerical kernel (private result)
+│   │   │       ├── trace.py               # clock_trace_drafts(): CLK-01 … CLK-08 drafts and their read sets
+│   │   │       └── boundary.py            # run_clock_request(), inventory_impact(), unknown_inventory_impact()
 │   │   ├── recovery/
-│   │   │   ├── rules.py                   # rule IDs REC-RANK-01 … 06, REC-SELECT-01, version "recovery-planner-v1"
+│   │   │   ├── rules.py                   # rule IDs REC-RANK-01 … 07, REC-SELECT-01, version "recovery-planner-v1"
+│   │   │   ├── trace.py                   # planner_trace_drafts(): REC-RANK drafts and the candidates' Clock
+│   │   │   ├── boundary.py                # run_planner_request(), planner_result()
 │   │   │   ├── candidates.py              # build_candidates()
 │   │   │   ├── evaluate.py                # evaluate_candidate()
 │   │   │   └── ranking.py                 # rank_candidates() — six keys
 │   │   ├── compliance/
 │   │   │   ├── framework.py               # load_rule_pack(), select_rule_packs(), evaluate()
 │   │   │   ├── gdp_rules.py               # the nine rule functions
+│   │   │   ├── rules.py                   # CMP-AGG-01, version "compliance-engine-v1"; rule_pack_table()
+│   │   │   ├── trace.py                   # compliance_trace_drafts(): GDP-* and CMP-AGG-01 drafts
+│   │   │   ├── boundary.py                # run_compliance_request(), compliance_results()
 │   │   │   └── rule_packs/gdp_cold_chain_demo_v2.json
 │   │   ├── workspace/
 │   │   │   ├── variants.py                # create_workspace(), create_variant(), reset_variant()
@@ -179,7 +188,7 @@ trace/
 │   │   │   ├── service.py                 # DecisionOrchestrator (use cases, contracts §11.6)
 │   │   │   ├── state_machine.py           # transition table (spec §7.8)
 │   │   │   ├── pipeline.py                # run_pipeline() (contracts §11.5)
-│   │   │   ├── recommendation.py          # select_recommendation()
+│   │   │   ├── recommendation.py          # calls recovery/selection.py (REC-SELECT-01, M7 batch 7B-6)
 │   │   │   ├── approval.py                # approval guard sequence (contracts §11.6)
 │   │   │   ├── provenance.py              # [addition] source/basis assembly (C-10 rules; uses models.propagate_source)
 │   │   │   ├── audit.py                   # AuditWriter: builds AuditEntry rows
@@ -232,7 +241,8 @@ Every module below is pure unless marked **shell**. "Contract" refers to `AGENT_
 | Inputs and outputs | As contracts §2.3 and §2.4. Injected `now`, `actor_id`, and an ID generator. |
 | Depends on | `models/`; the analyzer schemas and keyword table, passed in by the orchestrator |
 | Validation | Description or facts required (`SCENARIO_INPUT_EMPTY`). Fact types and units checked against schemas (`FIELD_INVALID`). Unmapped names stored with `mapping_status = "unmapped"`. Assumption rationale required. No numeric or entity extraction from text offline (FR-SEN-06). `name: value` parsing (FR-SEN-07) is **not built in the MVP**: it is Should, and P-49 is open. |
-| Tests | EC-SEN-01 to EC-SEN-15; AC-22; type-confirmation question options (FR-RTE-02) |
+| Derivation traces | `interpreter/rules.py` (`SEN-DER-01`, `sen-derivation-v1`, `DERIVATION_RULE_TABLE`, owner `scenario-interpreter`) and `interpreter/trace.py` (`derivation_trace_drafts(facts, *, prefix)`, `derived_inputs(facts, entries, *, prefix)`, `derivation_input_sources`): one entry per active derived fact at `/derived_inputs/<name>`, parents first; a derived parent is read through its own entry. The interpreter never derives from a derived fact, so such chains are not produced in practice; they are supported and tested at the trace layer only. Refuses (`DerivationTraceError`) missing or superseded parents, non-integer parents, a value that is not the sum, supporting inputs that do not list exactly the parents under `SEN-DER-01`, two active derived facts with one name, and cycles (owner decision 2026-10-31; M7 batch 7C). |
+| Tests | EC-SEN-01 to EC-SEN-15; AC-22; type-confirmation question options (FR-RTE-02); `unit/interpreter/test_derivation_trace.py` |
 
 ### 3.2 Analyzer Router: `app/router/`
 
@@ -288,8 +298,9 @@ Every module below is pure unless marked **shell**. "Contract" refers to `AGENT_
 | Item | Design |
 |------|--------|
 | Contract | §10.4 `TraceEntry`; FR-TRC-01 to FR-TRC-05 |
-| Class | `TraceBuilder(id_generator)` with `record(output_ref, rule_id, rule_version, inputs: list[SupportingInput], intermediate: dict) -> trace_id` and `entries() -> list[TraceEntry]`. Engines receive a builder or return entries; they never persist. |
-| Validation | `validate_trace_coverage(outputs, entries)`: every output that carries a `trace_id` must resolve (FR-TRC-04). Output path format: P-07 (TD decision: dot paths). |
+| Functions | Pure (owner decisions 2026-10-31: T-1, L-2, REG-1). Engine trace mappers return `TraceDraft`s with absolute output pointers; the caller supplies the prefix, so engines never depend on the layout. `build_trace(drafts, *, rule_versions, input_sources) -> Trace` assigns pointer-derived trace IDs (`trace_id_for`: `rt-` plus 32 hex digits of SHA-256 of the `output_ref`) and propagated sources, in draft order. `traced_value`, `echo_value`, and `placeholder_value` build the run-output values. `traces/registry.py::compose_rule_versions(tables, *, versions)` builds the per-run rule-version registry from the components' `RuleTable`s. Engines never persist. |
+| Layout | `models/output_layout.py`: pointer builders, the position catalogue (traced, alias, echo, intermediate, placeholder), and the presentation-order functions (contracts §8.3). |
+| Validation | `traces/positions.py::validate_run_trace(outputs_json, trace)`: every traced position has its entry, every entry produces a catalogued traced position, and aliases, echoes, intermediate values, and placeholders follow their rules (FR-TRC-04, AC-1). `validate_trace_coverage(outputs, entries)` remains for trace-ID lookups. Output references are RFC 6901 JSON Pointers (P-07, approved). |
 | Rule IDs | All defined: `TT`/`TC`/`TQ` (`engines/ttce/rules.py`), `CLK-01` to `CLK-08` with `clock-v1` (`engines/stockout/rules.py`; C-08 resolved 2026-10-31), `REC-RANK-01` to `REC-RANK-06` and `REC-SELECT-01` with `recovery-planner-v1` (`recovery/rules.py`; C-11 resolved 2026-10-31), `GDP` (rule pack). Each module also maps its rules to the outputs they produce. |
 | Tests | EC-TRC-01; AC-43 |
 
@@ -336,22 +347,22 @@ Every module below is pure unless marked **shell**. "Contract" refers to `AGENT_
 | Provenance values | §1.3 | `models/provenance.py` | validators on `TracedValue` and `InputValue` | — | `TracedValue[T]`, `InputValue[T]`, `InputRef`, `SupportingInput` | Field-specific `null_meaning` table enforcement; `unknown_reason` iff basis unknown; non-empty `supporting_inputs` iff derived; `basis_summary` for derived |
 | Versions | §1.4 | `models/versions.py` | — | — | `VersionSet` | Required on runs, dossiers, routing, relevant audit entries |
 | Errors | §1.5, §12 | `models/errors.py`, `api/errors.py` | `to_http(err)` | — | `ContractError` | Code → status table (§13.2) |
-| Record `source`/`basis` | §1.6 | `orchestrator/provenance.py`, with shared pure helpers in `models/provenance.py` where useful | `resolve_source(record_kind, origin) -> Source`; pass the resolved `Source` as typed input/context to the component constructing the record | typed origin/context | `Source` values on validated models | AC-11 (C-10 resolved; §5.3) |
+| Record `source`/`basis` | §1.6 | `orchestrator/provenance.py`, with shared pure helpers in `models/provenance.py` where useful | `resolve_source(record_kind, origin) -> Source`; pass the resolved `Source` as typed input/context to the component constructing the record | typed origin/context | `Source` values on validated models | AC-11 (C-10 decided; D-E2 open; §5.3) |
 | Fact | §1.7 | `models/facts.py` | validators | — | `Fact` | `derived_from` iff extraction derived; `supporting_inputs` iff basis derived |
 | Scenario Interpreter | §2 | `interpreter/` | `interpret`, `apply_answers` | `InterpretRequest`, `ApplyAnswersRequest`, `ScenarioInput` | `InterpretResult`, `Scenario`, `ClarificationQuestion` | EC-SEN-*, AC-22 |
 | Analyzer interface | §3.4 | `analyzers/base.py` | Protocol members | `Scenario`, `EffectiveInputs`, `ReferenceData` | `CoverageAssessment`, `list[EvaluatedControl]`, `AnalyzerRunOutput`, `list[MaterialClaim]` | Stub-analyzer conformance (AC-24) |
 | Analyzer Router | §3.3, §3.5 | `router/` | `route`, `build_production_registry` | `RouteRequest` | `RoutingDecision`, `CoverageReport`, `AnalyzerRegistration` | EC-RTE-*, AC-21, AC-24 |
 | transport_disruption | §3.6 | `analyzers/transport_disruption/` | `assess_coverage`, `control_catalog`, `required_data`, `run`, `dossier_content` | as above | `AnalyzerRunOutput` | AC-04, AC-19, AC-26 to AC-38, AC-46 to AC-48 |
-| TTCE | §4 | `engines/ttce/` | `estimate_alternatives` | `TtceRequest` | `TtceResult`, `TransportEstimate` | EC-TTC-*, AC-26, AC-27, AC-34 to AC-37 |
-| Stock-out Clock | §5 | `engines/stockout/clock.py` | `project_inventory` | `ClockRequest` | `InventoryImpact` (`UnknownInventoryImpact` built by callers) | EC-CLK-*, AC-01, AC-17 |
-| Recovery Planner | §6 | `recovery/` | `plan_candidates` | `PlannerRequest`, `SupplyOption` | `PlannerResult`, `CandidateEvaluation` | AC-02, AC-28, EC-REC-* |
-| Compliance Engine | §7 | `compliance/` | `select_rule_packs`, `evaluate` | `ComplianceRequest`, `ComplianceSubject` | `list[ComplianceResult]`, `RuleResult` | AC-03, AC-30 to AC-33, EC-GDP-* |
+| TTCE | §4 | `engines/ttce/` | `run_ttce_request`, `ttce_trace_drafts`, `ttce_result` | `TtceRequest` | `TtceResult`, `TransportEstimate` | EC-TTC-*, AC-26, AC-27, AC-34 to AC-37 |
+| Stock-out Clock | §5 | `engines/stockout/` | `run_clock_request`, `clock_trace_drafts`, `inventory_impact` | `ClockRequest` | `InventoryImpact` (`UnknownInventoryImpact` built by callers) | EC-CLK-*, AC-01, AC-17 |
+| Recovery Planner | §6 | `recovery/` | `run_planner_request`, `planner_trace_drafts`, `planner_result` (transport candidates) | `PlannerRequest`, `SupplyOption` | `PlannerResult`, `CandidateEvaluation` | AC-02, AC-28, EC-REC-* |
+| Compliance Engine | §7 | `compliance/` | `run_compliance_request`, `compliance_trace_drafts`, `compliance_results` (transport subjects) | `ComplianceRequest`, `ComplianceSubject` | `list[ComplianceResult]`, `RuleResult` | AC-03, AC-30 to AC-33, EC-GDP-* |
 | Simulation Workspace | §8 | `workspace/` | §3.4 functions | `InputEdit`, `Variant`, `Run` | `EffectiveInputs`, `Run`, `ComparisonView`, `ReplayReport` | EC-WS-*, AC-39, AC-41, AC-42 |
 | Evidence Manager | §9 | `evidence/` | §3.3 functions | `EvidenceInput` plus trusted server context (`origin`, `actor_id`, `now`, existing IDs) | `EvidenceRecord`, `Basis` | EC-EVD-*, AC-25, AC-49 |
 | Dossier | §10 | `dossier/` | `build_dossier`, `validate_dossier`, `compute_dossier_version` | `DossierRequest` | `Dossier`, `MaterialClaim`, `TraceEntry`, `DossierValidation` | EC-DOS-*, AC-23 |
 | Orchestrator | §11 | `orchestrator/` | §7 use cases | API request models | Decision record, `Run`, `Dossier`, `AuditEntry` | EC-ORC-*, AC-04 to AC-09 |
 
-**Still pending or ambiguous in the models** (all listed in §18). The `TracedValue` and `null_meaning` structure is approved (P-05). Open: unit strings (P-06); output paths (P-07); version strings (P-08); `required_group` (P-17); supply-option compliance attributes (P-25); dossier on every run (C-02). (P-51, C-10, and C-08 resolved 2026-10-31.)
+**Still pending or ambiguous in the models** (all listed in §18). The `TracedValue` and `null_meaning` structure is approved (P-05). Open: version strings (P-08); `required_group` (P-17); supply-option compliance attributes (P-25); dossier on every run (C-02). (P-51, C-10, and C-08 resolved 2026-10-31.)
 
 ---
 
@@ -385,7 +396,8 @@ The pipeline itself never writes. It is called with the per-variant lock held (�
 - **Rules** (spec §7.1; contracts §1.6): direct source for data entering TRACE (a simulated fixture stays `simulated`); propagated source for every derived value and every computed or assembled record, including `Scenario`, `Workspace`, and `Variant`; `supporting_inputs` are the complete data dependencies; configuration is excluded; `trace_workflow` only on workflow-only records with no data lineage.
 - **Implementation:** `models/provenance.py::propagate_source` is the one replaceable rule. Components compute the propagated source from the `InputValue`/`TracedValue` sources they already receive and include it when they construct their output model. `TracedValue`, `InputValue`, `TraceEntry`, and `MaterialClaim` reject `trace_workflow`.
 - **Still forbidden:** incomplete or placeholder models, `model_construct`, mutating frozen models, optional `source`.
-- **Open:** D-E2 (an unknown result with no contributing data inputs) raises in `propagate_source` until the M2–M5 code-path inspection decides it; SAP precedence raises too.
+- **D-E2 (open):** whether an unknown result can have no contributing data inputs. Recorded finding: every inspected M2–M5 unknown-producing path reads at least one data input (`tests/regression/test_unknown_inputs.py`). This is not a universal guarantee; D-E2 is revisited when the M8 analyzer's unknown-producing paths exist. Meanwhile `propagate_source` fails closed on an empty input set, and no source is invented. D-E2 does not block independent M7 work. SAP precedence also fails closed (separate decision).
+- **Guard:** `tests/contract/test_trace_workflow_restriction.py` requires every source-bearing contract model either to reject `trace_workflow` or to be one of the approved workflow-only records.
 
 ### 5.4 Dependency enforcement
 
@@ -418,7 +430,7 @@ All formulas are taken unchanged from spec §8, §9, and §10.7–§10.8, and `C
 | `change_fee_line(profile, is_current_plan)` | TC-04 | Listed "not applied: current plan" |
 | `total_cost(lines) -> TracedValue[Money]` | TC-05 | Unknown if any applicable rate is unknown, quantities are unknown, or currencies are mixed |
 | `apply_quote(estimate, quote, analysis_day=1) -> estimate` | TQ-01 to TQ-03 | Window inclusivity is P-23 (owner approval) |
-| `estimate_alternatives(req: TtceRequest, trace: TraceBuilder) -> TtceResult` | All, plus spec §9.5 statuses | Filters by `mode_class`; `excluded`, `unavailable`, `transit_unknown`, `cost_unknown`, `estimated`; fixed exclusion list; output ordered by `profile_id` (P-21, TD decision) |
+| `run_ttce_request(req: TtceRequest)`, `ttce_trace_drafts(req, result, *, prefix)`, `ttce_result(req, result, entries, *, prefix)` (`boundary.py`, `trace.py`; M7 batch 7B-4) | All, plus spec §9.5 statuses; FR-TRC-01, FR-TRC-03 | Filters by `mode_class`; `excluded`, `unavailable`, `transit_unknown`, `cost_unknown`, `estimated`; fixed exclusion list; output ordered by `profile_id` (P-21, TD decision) |
 
 **Preconditions** (contracts §4.6) are checked at entry. A violation raises `TtcePreconditionViolated`.
 
@@ -428,7 +440,9 @@ All formulas are taken unchanged from spec §8, §9, and §10.7–§10.8, and `C
 
 | Function | Spec rule | Notes |
 |----------|-----------|-------|
-| `project_inventory(req: ClockRequest, trace: TraceBuilder) -> InventoryImpact` | Spec §8, §8.1, §8.2; FR-CLK-01 to FR-CLK-09 | Single entry point |
+| `run_clock_request(req: ClockRequest) -> _ClockResult \| list[ContractError]` (`boundary.py`) | Spec §8, §8.1, §8.2; FR-CLK-01 to FR-CLK-09 | Runs the kernel on a validated request |
+| `clock_trace_drafts(req, result, *, prefix) -> list[TraceDraft]` (`trace.py`) | FR-TRC-01, FR-TRC-03 | One draft per output, listing exactly the inputs the kernel reads for it (contracts §5.4) |
+| `inventory_impact(req, result, entries, *, prefix) -> InventoryImpact` (`boundary.py`) | Contracts §5.4 | Each value carries its entry's provenance; the record source is propagated over every input |
 | `_daily_projection(...)` | §8 end-of-day rule, start-of-day receipts, no carry-forward | Ignores receipts with day ≥ *A* (listed in `ignored_receipts`) |
 | `_days_of_cover(opening, demand)` | `floor(opening / demand)`; `null` + `unbounded` when demand is 0 | Independent of horizon |
 | `_breach_and_stockout(...)` | Strictly below safety stock; first day with unmet demand | `does_not_occur` or `empty_horizon` |
@@ -439,7 +453,7 @@ Integers only. *A* must be ≥ 1 and known (contracts §5.2). Callers build `Unk
 
 **Golden tests:** insulin (days of cover 10, breach Day 9, stock-out Day 11, last fully covered Day 10, 1 uncovered day, 420 unmet, 420 by Day 11, 1,260 by Day 9); EC-CLK-01 to EC-CLK-16; TF-1 baseline (*A* 38: breach Day 11, stock-out Day 13, unmet 12,500, 12,500 by Day 13, 13,500 by Day 11); the insulin demand-500 what-if.
 
-**Rule IDs:** `CLK-01` to `CLK-08`, version `clock-v1`, in `engines/stockout/rules.py`, with `CLOCK_RULE_OUTPUTS` mapping each rule to its kernel outputs (C-08 resolved 2026-10-31). `TraceEntry` is defined (`models/traces.py`); the `TraceBuilder` is not built yet.
+**Rule IDs:** `CLK-01` to `CLK-08`, version `clock-v1`, in `engines/stockout/rules.py`, with `CLOCK_RULE_OUTPUTS` mapping each rule to its kernel outputs (C-08 resolved 2026-10-31). Traces are built with `traces/builder.py::build_trace` from `clock_trace_drafts` (M7 batch 7B-2).
 
 ### 6.3 Recovery Planner: `app/recovery/`
 
@@ -449,7 +463,7 @@ Integers only. *A* must be ≥ 1 and known (contracts §5.2). Callers build `Unk
 | `evaluate_candidate(draft, baseline_arrival, inventory, receipts, trace) -> CandidateEvaluation` | FR-REC-02, FR-REC-03 | Alternative: Clock with its own *A*. Supply option: Clock with baseline *A* plus a receipt. Unknown arrival → not evaluable. |
 | `cost_comparability(candidates) -> CostComparability` | Spec §9.4 | More than one currency → all costs unknown for ranking, plus the fixed note |
 | `rank_candidates(evaluations, comparability) -> list[CandidateEvaluation]` | FR-REC-04, FR-REC-05; `CLAUDE.md` §5 | Sort key: `(not k1, not k2, k3, k4, (k5 is unknown, k5), k6)`, with `k6` compared by Unicode code point (P-27, owner-confirmed 2026-10-31). Non-evaluable candidates get `rank = None`. Ranking-key values are recorded in the trace. |
-| `plan_candidates(req: PlannerRequest, trace) -> PlannerResult` | Orchestrates the above | `no_candidates` status when empty |
+| `run_planner_request(req)`, `planner_trace_drafts(req, result, profiles, *, prefix, ttce_prefix)`, `planner_result(req, result, entries, sources, *, prefix, ttce_prefix)` (`boundary.py`, `trace.py`; M7 batch 7B-5) | Orchestrates the above for transport candidates; REC-RANK-01 to 07 traces | `no_candidates` is blocked by D-E2 on the contract path; supply options wait on P-25 / C-05 |
 
 **Recommendation preparation:** the Planner stops at ranking. `orchestrator/recommendation.py` chooses the highest-ranked candidate with `compliant = true` after compliance (FR-ORC-03).
 
@@ -468,14 +482,14 @@ Integers only. *A* must be ≥ 1 and known (contracts §5.2). Callers build `Unk
 | `load_rule_pack(path) -> RulePackConfig` | FR-CMP-01, FR-GDP-05 | JSON (P-28, TD decision). Invalid → `RULE_PACK_UNAVAILABLE`. |
 | `select_rule_packs(analyzer_selection, regulatory_profile)` | FR-CMP-01, FR-TRN-06 | `gdp_cold_chain` → `gdp_cold_chain_demo` v2. No override input exists (FR-CMP-03). |
 | `gdp_rules.temp_01(subject, cfg) … trace_01(subject, cfg)` | The nine rules (contracts §7.5) | Each returns `RuleResult(rule_id, passed, reason)`. Missing data → `passed = False, reason = "insufficient_data"`. Boundaries inclusive (EC-GDP-03, EC-GDP-05). |
-| `evaluate(req: ComplianceRequest) -> list[ComplianceResult]` | FR-GDP-02, FR-GDP-03, FR-CMP-05 | All nine rules for every candidate, every run; `compliant` only if all applicable rules pass (applicability is P-30) |
+| `run_compliance_request(req)`, `compliance_trace_drafts(req, results, *, prefix, ttce_prefix)`, `compliance_results(req, results, entries, *, prefix)` (`boundary.py`, `trace.py`; M7 batch 7B-6) | FR-GDP-02, FR-GDP-03, FR-CMP-05; FR-TRC-01 | All nine rules for every candidate, every run; `compliant` only if all applicable rules pass (applicability is P-30); GDP-* and CMP-AGG-01 traces |
 
 The same `evaluate` is used for server-side re-evaluation at approval with the current config (EC-ORC-09).
 
 **Blocked inputs:**
 - Supply-option attribute names (P-25, C-05) block AC-03 (insulin OPT-B).
 - Partner-qualification source (C-03) affects `GDP-PARTNER-01`.
-- `rule_set_version` (C-09) affects the versions recorded.
+- `rule_set_version` is recorded beside the pack version and identifies the thresholds a GDP trace entry lists as `config` inputs (C-09, approved).
 
 Transport-alternative rules (TF-1) are not blocked by P-25.
 
@@ -490,10 +504,10 @@ Transport-alternative rules (TF-1) are not blocked by P-25.
 
 | Function | Rule | Notes |
 |----------|------|-------|
-| `build_dossier(req: DossierRequest, ids) -> Dossier` | Spec §7.7; FR-DOS-01, FR-DOS-04 to FR-DOS-06, FR-DOS-10 | Ten sections; template rationale; "Not available" with reason; section 8 lists assumptions, unverified evidence, limitations, the spec §9.7 TTCE limitations, excluded cost items, and the simulated notice |
-| `validate_dossier(d, trace_entries, known_refs) -> DossierValidation` | FR-DOS-02, FR-DOS-03, FR-DOS-04, FR-DOS-10, FR-TRC-04 | Missing basis; unresolved references; derived claims without trace references; derived claims without claim-level `supporting_inputs`; values carried with `basis = "unknown"`; missing or malformed sections (`missing_section`) and a recommendation other than the highest-ranked compliant candidate (`invalid_recommendation`), both owner-approved codes (contracts §10.5, 2026-10-31). Trace coverage is computed in `traces/builder.py`; the orchestrator maps its gaps to `missing_trace`, because `dossier` does not import `traces`. |
+| `build_dossier(req: DossierRequest, *, resolve) -> Dossier` (`builder.py`; M7) | Spec §7.7; FR-DOS-01, FR-DOS-04 to FR-DOS-06, FR-DOS-10 | Ten sections; template rationale; "Not available" with reason; section 8 lists assumptions, unverified evidence, limitations, the spec §9.7 TTCE limitations, excluded cost items, the GDP demo thresholds as illustrative assumptions, and the simulated notice. `resolve` is `traces/closure.py::closure_resolver(entries)`, injected because `dossier` does not import `traces`. Sections 3 and 4 claims come from the analyzer (`transport_dossier_claims`). Raises `DossierBlocked` instead of inventing provenance (a derived value with no trace entry). Section 10 is "Not available" until M9. |
+| `validate_dossier(d, *, resolve, known, trace_gaps, recovery, compliance) -> DossierValidation` (`validator.py`; M7) | FR-DOS-02, FR-DOS-03, FR-DOS-04, FR-DOS-10, FR-TRC-04 | Missing basis; unresolved references; derived claims without trace references; derived claims without claim-level `supporting_inputs`; values carried with `basis = "unknown"`; missing or malformed sections (`missing_section`) and a recommendation other than the highest-ranked compliant candidate (`invalid_recommendation`), both owner-approved codes (contracts §10.5, 2026-10-31). Trace coverage is computed in `traces/builder.py`; the orchestrator maps its gaps to `missing_trace`, because `dossier` does not import `traces`. |
 | `canonical_json(obj) -> bytes` | FR-DOS-07; ADR-09A | UTF-8, recursively sorted keys, no insignificant whitespace, floats rejected (never coerced), list order preserved (architecture §7.6; **confirmed by the owner**) |
-| `compute_dossier_version(d) -> str` | FR-DOS-07; scope ADR-09B / C-01 (**resolved**) | SHA-256 of `canonical_json(hash_view(d))`. `hash_view` is the only place that defines scope (§18 C-01). **Owner-confirmed scope:** sections 1–9 and the model and dataset versions, excluding run and variant IDs, timestamps, section 10, LLM narrative, and the `dossier_version` field inside section 9, since a hash cannot contain itself. Not built until its `Dossier` input exists (`MaterialClaim` is defined; `Dossier` waits on the Dossier Builder and P-40). |
+| `compute_dossier_version(d) -> str` | FR-DOS-07; scope ADR-09B / C-01 (**resolved**) | SHA-256 of `canonical_json(hash_view(d))`. `hash_view` is the only place that defines scope (§18 C-01). **Owner-confirmed scope:** sections 1–9 and the model and dataset versions, excluding run and variant IDs, timestamps, section 10, LLM narrative, and the `dossier_version` field inside section 9, since a hash cannot contain itself. Built in M7 (`canonical.py::hash_view`, `compute_dossier_version`). |
 
 **Tests:** EC-DOS-01 to EC-DOS-04; AC-23; reset reproduces the baseline version (AC-39, EC-WS-10), enabled by the C-01 / ADR-09B scope; identical-input determinism (AC-15).
 
@@ -552,7 +566,7 @@ Rows 25, 27, and 28 are Optional or Should and are not needed for MVP acceptance
 - **Domain errors:** raised by core components as `ContractError` and mapped by `api/errors.py`.
 - **Identity:** request bodies never contain user, role, or approver fields. Identity and role come only from the session (FR-AUTH-06), and `extra="forbid"` rejects attempts to send them.
 - **Tokens:** never read from the query string (EC-AUTH-10).
-- **Responses:** `response_model` is used on every route, so FR-API-20 fields cannot be dropped. Every response record carries its `source` per §5.3 (C-10 resolved).
+- **Responses:** `response_model` is used on every route, so FR-API-20 fields cannot be dropped. Every response record carries its `source` per §5.3 (C-10 decided; D-E2 open, non-blocking).
 
 ---
 
@@ -717,7 +731,7 @@ frontend/src/
 | Form validation | Client-side checks for required fields and integer formats, for usability only. The server's 422 field errors are shown inline. Schema forms are generated from `GET /analyzers` (FR-UI-03). |
 | Recalculation lifecycle | On control change: debounce (≤ 400 ms); mark outputs "recalculating"; PATCH; increment the per-variant counter; on response, apply only if it matches the latest counter; on 422/409, show the error, roll the control back to the stored value, and keep the last run as current (FR-WS-04, FR-WS-05, EC-WS-04). |
 | Loading and errors | `LoadingState` replaces stale numbers. `ErrorBanner` shows the code and message, never stack traces. |
-| Changed outputs | `changed_outputs` paths (P-07) map to component keys; `ChangedHighlight` outlines them until the next edit (FR-WS-09). |
+| Changed outputs | `changed_outputs` JSON Pointers (P-07) map to component keys; `ChangedHighlight` outlines them until the next edit (FR-WS-09). |
 | Provenance labels | `BasisLabel` renders USER-PROVIDED, VERIFIED EVIDENCE, UNVERIFIED EVIDENCE, ASSUMPTION, SIMULATED, DERIVED, or UNKNOWN as text (FR-UI-07, FR-UI-16). "Why?" opens `WhyPanel` with the trace (FR-TRC-05). |
 | Simulated indicators | A persistent `SimulatedBadge` when any displayed record has `source = simulated` (FR-UI-14; `trace_workflow` records never trigger it). SIMULATED ESTIMATE on derived values with simulated supporting inputs (spec §7.1). Disclaimers per FR-UI-15. |
 | Controls | Rendered from the evaluated control catalog. Disabled controls show their reason, and deferred ones their label. Every enabled control maps to a backend input (FR-WS-12). |
@@ -825,7 +839,7 @@ Codes come from contracts §12. Statuses are from architecture §9.4 and contrac
 - simulated-evidence verification (P-37; preferred 422);
 - baseline edit (P-33; preferred 409).
 
-C-10 is resolved (§5.3). A path that would emit a record whose source is still undecided (D-E2, SAP precedence) must fail instead of guessing. No placeholder 500 path or invalid model is used to bypass the decision.
+C-10 is decided (§5.3); D-E2 is open and fails closed. A path that would emit a record whose source is still undecided (D-E2, SAP precedence) must fail instead of guessing. No placeholder 500 path or invalid model is used to bypass the decision.
 
 ### 13.3 Audit events
 
@@ -963,22 +977,34 @@ No SAP credentials are needed. To reset local data, delete the file at `TRACE_DB
 
 ## 16. Implementation roadmap (P)
 
+**M8 batches** (2026-10-31; one batch at a time, each with its tests):
+
+| Batch | Scope | Gates |
+|-------|-------|-------|
+| 8A (built) | Typed `AnalyzerRunOutput` and `RunOutputs`; `transport_disruption/run.py::run_transport` over `TransportRunInputs`, composing the existing engine boundaries into one trace (the caller injects the trace builder and adds derivations, compliance, and the recommendation) | None. D-E2 (no candidates) and P-25 / C-05 (supply options) stay blocked |
+| 8B | `EffectiveInputs` and `ReferenceData` models (spec §7.6), `required_data` (P-18 TD default), the simulated adapter and `data/simulated/` (the TF-1 subset as data, not test code), mapping onto `TransportRunInputs` and compliance subjects; then `run(inputs, data)` | P-18 (TD default) |
+| 8C | `Workspace`, `Variant`, immutable baseline and variant input snapshots, `create_workspace`, `create_variant` (≤ 10), `reset_variant` | **P-31** (workspace ID), **P-33** (baseline edit error) |
+| 8D | Control catalog (`controls.py`), `validate_edits` (contracts §8.5), `dependent_outputs` expansion (D-1) | P-32 (TD default) |
+| 8E | `compute_changed_outputs` and `compare` (`ComparisonView`) | **Owner decision needed:** AC-29 lists "the ranking" and "the dossier" among `changed_outputs`, which are not `RunOutputs` positions, and does not say whether provenance-only differences (for example a rule result's reason text) count |
+| Run record | `Run` with its trace, dossier, and `dossier_version`; run-to-dossier cardinality and persistence | **C-02** first; persistence and execution are the M9 orchestrator (§5.2) |
+
+
 This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of done: its tests are written and pass, the import rules hold, nothing in `CLAUDE.md` §14 is ticked without passing tests, and the report states exactly what ran (`CLAUDE.md` §13).
 
-**Cross-cutting C-10 gate: lifted (2026-10-31).** Source assignment and claim provenance are decided (C-10, P-51). Contract-facing outputs of M2–M10 can now be built; they still have to be implemented and tested. No incomplete or placeholder Pydantic output models are permitted. C-08 was resolved on 2026-10-31 (`CLK-01` to `CLK-08`, `clock-v1`). D-E2 stays open.
+**Cross-cutting C-10 gate: lifted (2026-10-31), D-E2 open.** Source assignment and claim provenance are decided (C-10, P-51). D-E2 is open but non-blocking: M2–M5 unknowns all read a data input (recorded finding), the M8 analyzer's paths are inspected when built, and `propagate_source` fails closed meanwhile. Contract-facing outputs of M2–M10 can now be built; they still have to be implemented and tested. No incomplete or placeholder Pydantic output models are permitted. C-08 was resolved on 2026-10-31 (`CLK-01` to `CLK-08`, `clock-v1`). D-E2 stays open.
 
 | Milestone | `CLAUDE.md` step | Modules | Depends on | Tests | Acceptance focus | Owner decisions needed first |
 |-----------|-----------------|---------|-----------|-------|------------------|------------------------------|
-| **M1 Skeleton and contracts** | 1 | Repo files, `config.py`, `models/`, `pytest.ini`, `.env.example`, `.gitignore`, architecture tests | — | `contract/`, `architecture/` | AC-13 | P-06, P-07, P-08 (TD defaults acceptable). P-05 is approved. |
-| **M2 Stock-out Clock** | 2 | `engines/stockout/`, `traces/builder.py` (core) | M1 | `unit/engines/stockout`, `regression/test_insulin_clock.py`, `test_receipt_aware.py` | AC-01, AC-17, EC-CLK-01 to EC-CLK-16 | Contract-facing `InventoryImpact` still to build (C-08, C-10 resolved). Numerical Clock kernels and golden-value tests can proceed. |
-| **M3 TTCE** | 3 | `engines/ttce/`, the TF-1 subset of `data/simulated/`, `adapters/simulated.py` (loader) | M1 | `unit/engines/ttce`, `regression/test_tf1_*` (TTCE parts) | AC-26, AC-27, EC-TTC-* | P-23 (quote window); P-22 is a TD default. Contract-facing estimate and cost-line models still to build (C-10 resolved). |
-| **M4 Recovery Planner** | 4 | `recovery/` | M2, M3 | `unit/recovery`, insulin and TF-1 ranking regressions | AC-02, AC-28, EC-REC-* | P-26 is a TD default; P-27 owner-confirmed; rule IDs per C-11 (resolved). Contract-facing `CandidateEvaluation` still to build (C-10 resolved). |
-| **M5 Compliance Engine** | 5 | `compliance/` + rule pack v2 | M1, M3 | `unit/compliance`, `regression/test_insulin_compliance.py` | AC-03, AC-30 to AC-33, EC-GDP-* | **P-25 / C-05, C-03, C-09, P-30**; Contract-facing `ComplianceResult` still to build (C-10 resolved). |
-| **M6 Interpreter, Evidence, Router** | 6 | `interpreter/`, `evidence/`, `router/`, `analyzers/base.py`, analyzer `schema.py` + `coverage.py` | M1 | `unit/interpreter`, `unit/evidence`, `unit/router`, `analyzers/` | AC-21, AC-22, AC-24, EC-SEN-*, EC-EVD-*, EC-RTE-* | **P-11, P-15, P-34, P-37, P-38, P-39, P-46, P-47, P-48**; Contract-facing scenario, fact, clarification, routing, and coverage records still to build (C-10 resolved). P-13 and P-17 are TD defaults; P-50 is deferred outside the MVP. |
-| **M7 Traces and Dossier** | 7 | `traces/`, `dossier/` | M2 to M5 | `unit/dossier`, `unit/traces` | AC-23, EC-DOS-*, EC-TRC-01 | **C-02** (C-01, C-08, C-10, C-11, P-51 resolved); `TraceEntry` and `MaterialClaim` defined; `Dossier` still to build. P-40 is a TD default, not an owner prerequisite. |
-| **M8 Simulation Workspace** | 8 | `workspace/`, analyzer `controls.py`, `run.py`, `required_data.py`, `dossier_content.py` | M2 to M7 | `unit/workspace`, `analyzers/`, TF-1 variant regressions | AC-29 to AC-38, AC-39, AC-41, AC-42 | **P-31, P-33, ADR-23**; P-32 is a TD default. Contract-facing `Workspace`, `Variant`, and `Run` still to build (C-10 resolved). |
-| **M9 Orchestrator, persistence, audit, auth** | 9 | `orchestrator/` (incl. `persistence/`, `provenance.py`), `auth/` | M1 to M8 | `orchestrator/`, `persistence/`, `unit/auth` | AC-04 to AC-09, AC-18, AC-25, EC-ORC-*, EC-AUTH-* | **ADR-05/06/07, ADR-22 / P-41, ADR-31 / P-36, ADR-32**; C-10 is resolved; decision record and audit `source` per contracts §11.3, §11.7. P-43 is an API decision for M10. |
-| **M10 API** | 10 | `api/`, `main.py` | M9 | `api/`, `e2e/` | AC-11, AC-16, AC-19, AC-44, AC-45, AC-46 to AC-49 | **ADR-15, ADR-16 / P-42, P-43, ADR-33, C-07**; returned records carry `source` per C-10 (resolved); AC-11 as amended. |
+| **M1 Skeleton and contracts** | 1 | Repo files, `config.py`, `models/`, `pytest.ini`, `.env.example`, `.gitignore`, architecture tests | — | `contract/`, `architecture/` | AC-13 | P-08 (TD default acceptable). P-05, P-06, and P-07 are approved. |
+| **M2 Stock-out Clock** | 2 | `engines/stockout/`, `traces/builder.py` (core) | M1 | `unit/engines/stockout`, `regression/test_insulin_clock.py`, `test_receipt_aware.py` | AC-01, AC-17, EC-CLK-01 to EC-CLK-16 | Contract-facing `InventoryImpact` and its CLK-01 to CLK-08 traces built in M7 batch 7B-2 (`trace.py`, `boundary.py`); D-E2 open, non-blocking. |
+| **M3 TTCE** | 3 | `engines/ttce/`, the TF-1 subset of `data/simulated/`, `adapters/simulated.py` (loader) | M1 | `unit/engines/ttce`, `regression/test_tf1_*` (TTCE parts) | AC-26, AC-27, EC-TTC-* | P-23 (quote window); P-22 is a TD default. Contract-facing request, estimate, and cost-line models and TT/TC/TQ traces built in M7 batch 7B-4 (`models/ttce_request.py`, `models/transport.py`); the cost of a request without a shipment is blocked by D-E2. |
+| **M4 Recovery Planner** | 4 | `recovery/` | M2, M3 | `unit/recovery`, insulin and TF-1 ranking regressions | AC-02, AC-28, EC-REC-* | P-26 and P-27 owner-approved; rule IDs per C-11 (resolved) and R-1 (`REC-RANK-07`). Contract-facing `PlannerResult` and `CandidateEvaluation` for transport candidates built in M7 batch 7B-5 (`models/recovery.py`); supply options wait on P-25 / C-05; no candidates is blocked by D-E2. |
+| **M5 Compliance Engine** | 5 | `compliance/` + rule pack v2 | M1, M3 | `unit/compliance`, `regression/test_insulin_compliance.py` | AC-03, AC-30 to AC-33, EC-GDP-* | **P-25 / C-05, C-03, P-30** (C-09 approved 2026-10-31); Contract-facing `ComplianceResult` and GDP-* / CMP-AGG-01 traces for transport subjects built in M7 batch 7B-6 (`models/compliance.py`); supply-option subjects wait on P-25 / C-05. |
+| **M6 Interpreter, Evidence, Router** | 6 | `interpreter/`, `evidence/`, `router/`, `analyzers/base.py`, analyzer `schema.py` + `coverage.py` | M1 | `unit/interpreter`, `unit/evidence`, `unit/router`, `analyzers/` | AC-21, AC-22, AC-24, EC-SEN-*, EC-EVD-*, EC-RTE-* | **P-11, P-15, P-34, P-37, P-38, P-39, P-46, P-47, P-48**; Contract-facing scenario, fact, clarification, routing, and coverage records still to build (C-10 decided; D-E2 open, non-blocking). P-13 and P-17 are TD defaults; P-50 is deferred outside the MVP. |
+| **M7 Traces and Dossier** | 7 | `traces/`, `dossier/` | M2 to M5 | `unit/dossier`, `unit/traces` | AC-23, EC-DOS-*, EC-TRC-01 | **C-02** (C-01, C-08, C-11, P-40, P-51 resolved; C-10 decided, D-E2 open); `TraceEntry`, `MaterialClaim`, `Dossier`, `DossierRequest` (M7 form), `build_dossier`, `validate_dossier`, and `compute_dossier_version` built for transport candidates; supply-option claims wait on P-25 / C-05; no-shipment and no-candidate outputs blocked by D-E2; interpreter-derived facts are traced by `SEN-DER-01` at `/derived_inputs/<name>` (batch 7C) and claimed through that entry; claim IDs derived from section and key (owner decision 2026-10-31, an ADR-25 exception like T-1); section 10 waits on M9. P-40 resolved (owner-directed). |
+| **M8 Simulation Workspace** | 8 | `workspace/`, analyzer `controls.py`, `run.py`, `required_data.py`, `dossier_content.py` | M2 to M7 | `unit/workspace`, `analyzers/`, TF-1 variant regressions | AC-29 to AC-38, AC-39, AC-41, AC-42 | **P-31, P-33, ADR-23, C-02**; P-32 and P-18 are TD defaults; `changed_outputs` semantics need an owner decision (below). Batch 8A built: `models/run_outputs.py` (`AnalyzerRunOutput`, `RunOutputs`) and analyzer `run.py` (`run_transport`, TTCE → baseline arrival → baseline Clock → Planner, one trace via an injected builder). Contract-facing `Workspace`, `Variant`, and `Run` still to build (C-10 decided; D-E2 open, non-blocking). |
+| **M9 Orchestrator, persistence, audit, auth** | 9 | `orchestrator/` (incl. `persistence/`, `provenance.py`), `auth/` | M1 to M8 | `orchestrator/`, `persistence/`, `unit/auth` | AC-04 to AC-09, AC-18, AC-25, EC-ORC-*, EC-AUTH-* | **ADR-05/06/07, ADR-22 / P-41, ADR-31 / P-36, ADR-32**; C-10 is decided (D-E2 open); decision record and audit `source` per contracts §11.3, §11.7. P-43 is an API decision for M10. |
+| **M10 API** | 10 | `api/`, `main.py` | M9 | `api/`, `e2e/` | AC-11, AC-16, AC-19, AC-44, AC-45, AC-46 to AC-49 | **ADR-15, ADR-16 / P-42, P-43, ADR-33, C-07**; returned records carry `source` per C-10 (decided; D-E2 open); AC-11 as amended. |
 | **M11 Frontend** | 11 | `frontend/src/` | M10 | Vitest logic tests; `scripts/offline_smoke.md` | AC-12; FR-UI-01 to FR-UI-16 | **ADR-12, ADR-13, ADR-14, ADR-18, ADR-24, ADR-34** (owner confirmation). |
 | **M12 Should items** | 12 | `workspace/replay.py`, run list, comparison appendix | M10, M11 | AC-40, EC-WS-05 | FR-WS-08, FR-WS-16, FR-API-21, FR-UI-18 | — |
 | **G1 SAP Generative AI Hub (gated)** | 13 | `llm/` real client, optional requirements file | M10; the `CLAUDE.md` §10.2 gate | Mocked tests; one manual verification record | FR-LLM-*, EC-LLM-* | Verification evidence; ADR-21 / P-45 for proposals and summaries |
@@ -992,7 +1018,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 - combined actions;
 - FR-SEN-07 `name: value` parsing (Should; P-49); P-50 remains an owner decision only if that parser or optional FR-LLM-06 proposals are selected.
 
-**Critical path for a working end-to-end prototype:** M1 → M11, with the owner decisions marked in bold. C-10 was resolved on 2026-10-31; contract-facing outputs can now be built. G1 and G2 never block the prototype.
+**Critical path for a working end-to-end prototype:** M1 → M11, with the owner decisions marked in bold. C-10 was decided on 2026-10-31 (D-E2 open, non-blocking); contract-facing outputs can now be built. G1 and G2 never block the prototype.
 
 ---
 
@@ -1055,7 +1081,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 
 | ID | Topic | Class | Preferred resolution | Implementation impact | Blocks |
 |----|-------|-------|----------------------|----------------------|--------|
-| C-01 | Dossier hash scope vs. reproducibility | **Approved** (owner, 2026-10-31, architecture ADR-09B) | Hash sections 1–9 plus model and dataset versions; exclude run and variant IDs, timestamps, section 10, LLM narrative, and the version field itself. Canonical form per ADR-09A. Record the scope version in `dossiers.hash_scope_version`. Rationale: AC-15 determinism and AC-39 / EC-WS-10 reset reproducibility. | `dossier/canonical.py::hash_view` only | — (implementation waits on the `Dossier` model; P-40 open) |
+| C-01 | Dossier hash scope vs. reproducibility | **Approved** (owner, 2026-10-31, architecture ADR-09B) | Hash sections 1–9 plus model and dataset versions; exclude run and variant IDs, timestamps, section 10, LLM narrative, and the version field itself. Canonical form per ADR-09A. Record the scope version in `dossiers.hash_scope_version`. Rationale: AC-15 determinism and AC-39 / EC-WS-10 reset reproducibility. | `dossier/canonical.py::hash_view` only | — (implementation waits on the `Dossier` model) |
 | C-02 | Dossier on every run vs. decision-variant runs only | Owner | Every run (FR-WS-07 and FR-WS-14 need it) | `dossiers` row per run | M7 |
 | C-03 | Partner qualification: dataset flag vs. rule-config list | Owner | Use the dataset `qualified` flag for transport alternatives; treat the rule-config list as the thresholds' version anchor. Needs a spec amendment. | `gdp_rules.partner_01` input | M5 |
 | C-04 | FR-TTC-05 "HTTP 422" for a pure engine | Owner (low risk) | Validate at the workspace and intake boundary (ADR-19); the engine checks a precondition | `workspace/edits.py` | — |
@@ -1063,8 +1089,8 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | C-06 | `unknown` literal vs. `null` | **Approved** | P-05 `TracedValue` + `null_meaning` convention; recorded in spec §7.1 and `CLAUDE.md` §8.1 | All affected value models | — |
 | C-07 | Non-compliant approval: 403 or 422 | Owner | 422 | `api/errors.py` | M10 |
 | C-08 | Stock-out Clock lacks rule IDs | **Approved** (owner, 2026-10-31) | `CLK-01` projection and horizon roll-forward, `CLK-02` days of cover, `CLK-03` breach day, `CLK-04` stock-out day, `CLK-05` last fully covered day, `CLK-06` uncovered days, total unmet, minimum inventory, `CLK-07` `S(d)` quantity, needed-by, prevents, `CLK-08` `K(d)` quantity, needed-by, maintains; rule version `clock-v1` (spec §8.3). This supersedes the earlier ten-ID proposal. | `engines/stockout/rules.py` | — |
-| C-09 | `rule_set_version` vs. pack version | Owner | Pack version (`v2`) identifies rules; `rule_set_version` identifies the threshold config file version; both recorded | `VersionSet`, audit | M5 |
-| C-10 | `source` for TRACE-computed records | **Approved** (owner, 2026-10-31) | Direct vs. propagated source; complete data dependencies; configuration excluded; `trace_workflow` for workflow-only records (AC-11 amended); decision record and pure state-transition audit entries `trace_workflow`. Open: D-E2, SAP precedence. | `models/provenance.py::propagate_source`, `orchestrator/provenance.py` | — |
+| C-09 | `rule_set_version` vs. pack version | **Approved** (owner, 2026-10-31) | Pack version (`v2`) identifies rules; `rule_set_version` identifies the threshold config file version; both recorded. GDP-* trace entries carry `rule_pack_version`, with thresholds as `config` inputs identified by `rule_set_version` | `VersionSet`, audit, traces | — |
+| C-10 | `source` for TRACE-computed records | **Approved except D-E2** (owner, 2026-10-31) | Direct vs. propagated source; complete data dependencies; configuration excluded; `trace_workflow` for workflow-only records (AC-11 amended); decision record and pure state-transition audit entries `trace_workflow`. D-E2 open: M2–M5 finding recorded (`tests/regression/test_unknown_inputs.py`); revisit in M8; `propagate_source` fails closed; non-blocking for M7. SAP precedence separate. | `models/provenance.py::propagate_source`, `orchestrator/provenance.py` | — |
 | C-11 | Ranking and selection rule IDs missing (FR-TRC-01, FR-TRC-02, AC-43) | **Approved** (owner, 2026-10-31) | `REC-RANK-01` to `REC-RANK-06` (FR-REC-04 keys in order) and `REC-SELECT-01` (highest-ranked compliant candidate, or `null`); rule version `recovery-planner-v1`, recorded as the required `VersionSet.recovery_planner_version` (spec §10.7) | `recovery/rules.py`, `models/versions.py` | — |
 
 ### 18.2 Pending Specification items (contracts §13)
@@ -1076,8 +1102,8 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | P-03 | Capacity % | TD | 0–100 | — |
 | P-04 | Currency validation | TD | Three-letter uppercase pattern | — |
 | P-05 | Unknown / null envelope | **Approved** | Contracts §1.3 as written | — |
-| P-06 | Unit vocabulary | TD | Contracts' recommended set | — |
-| P-07 | Output paths | TD | Dot paths, candidate IDs as keys | — |
+| P-06 | Unit vocabulary | **Approved** (owner, confirmed 2026-10-31) | Contracts' fixed set; `day` only, never `days` | — |
+| P-07 | Output paths | **Approved** (owner, 2026-10-31) | RFC 6901 JSON Pointer (`models/common.py::JsonPointer`, `json_pointer`, `parse_json_pointer`). Follow-up for M8: key `RunOutputs` collections by candidate ID so pointers stay stable when the candidate set changes. | — |
 | P-08 | Version strings | TD; clock value **Approved** (2026-10-31) | `clock-v1` (approved); `transport_disruption-v1` and dataset from manifest remain TD defaults | — |
 | P-09 | Unmapped facts | TD | `mapping_status` | — |
 | P-10 | Keyword table | TD | JSON `{version, entries: [{phrase, type, subtype}]}` | — |
@@ -1091,12 +1117,12 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | P-18 | `required_data` | TD | Entity type + IDs | — |
 | P-19 | Leg references | TD | 1-based index | — |
 | P-20 | Quote link | TD | `profile_id` | — |
-| P-21 | Output ordering | TD | Ascending ID | — |
+| P-21 | Output ordering | **Approved** (owner, 2026-10-31, as PO-1) | Ascending ID, code-point order; presentation order defined explicitly (contracts §8.3) | — |
 | P-22 | Partial timelines | TD | Known legs, then stop with reason | — |
 | P-23 | Quote window | Owner | Inclusive both ends | M3 (AC-37) |
 | P-24 | Zero receipts | TD | Allowed (consistent with "non-negative", FR-CLK-02) | — |
 | P-25 | Supply-option compliance attributes | Owner | Per-rule attribute list in the rule pack and spec | **M5 (AC-03)** |
-| P-26 | Candidate IDs | TD | `profile_id` / `option_id`; uniqueness enforced | — |
+| P-26 | Candidate IDs | **Approved** (owner, 2026-10-31) | `profile_id` / `option_id`; unique across both (CID-1, `CANDIDATE_ID_CONFLICT`) | — |
 | P-27 | ID collation | **Approved** (owner, 2026-10-31) | Unicode code point; never insertion order or locale collation | — |
 | P-28 | Rule-pack file | TD | JSON | — |
 | P-29 | Rule reason codes | TD | Small per-rule code + text; `insufficient_data` unchanged | — |
@@ -1110,7 +1136,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | P-37 | Verify simulated evidence | Owner | 422 | M6 |
 | P-38 | Simulated-only evidence basis | Owner | `simulated` | M6 |
 | P-39 | Superseded evidence | Owner | Only current records count | M6 |
-| P-40 | Claim kinds | TD | Spec §7.7 list as enum | — |
+| P-40 | Claim kinds | **Approved** (owner-directed, 2026-10-31) | `ClaimKind` = exactly the spec §7.7 list | — |
 | P-41 | Stuck pre-approval decisions | Owner (spec change, ADR-22) | Allow `WITHDRAWN` from `DETECTED` to `COMPLIANCE_CHECKED`; needs a spec §7.8 amendment | M9 |
 | P-42 | Unknown IDs | Owner (ADR-16) | 404 | M10 |
 | P-43 | Three status codes | Owner | 409 / 422 / 422 | M10 |
@@ -1151,7 +1177,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | ADR-22 | Pre-approval exit | Pending Confirmation (gap) | Owner | = P-41 | M9 |
 | ADR-23 | Evidence and non-decision variants | Pending Confirmation (gap) | Owner | Recalculate on the next edit only | M8 |
 | ADR-24 | Frontend tests | Pending Confirmation | Owner | Vitest for logic tests (one dev dependency) | M11 |
-| ADR-25 | ID generation | Recommended | TD | Injected generator (`uuid4` in production) | — |
+| ADR-25 | ID generation | Recommended | TD | Injected generator (`uuid4` in production); exceptions: trace IDs (T-1) and claim IDs (owner decisions 2026-10-31), derived from content so the dossier hash is reproducible | — |
 | ADR-26 | Runs with dossiers | Pending Confirmation (source inconsistency) | Owner | = C-02 | M7 |
 | ADR-27 | Import rules | Recommended | TD | Adopted (§5.4) | — |
 | ADR-28 | Explicit registry | Recommended | TD | Adopted | — |
@@ -1165,12 +1191,12 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 
 ### 18.4 Owner decision checklist, in milestone order
 
-1. **Before M1 is finished:** ADR-35 (environment-variable names). P-05 / C-06 are approved and recorded in spec §7.1 and `CLAUDE.md` §8.1; P-06 to P-08 have TD defaults.
-2. **Before M2 contract-facing outputs are finalized:** C-10 (approved 2026-10-31).
+1. **Before M1 is finished:** ADR-35 (environment-variable names). P-05 / C-06 are approved and recorded in spec §7.1 and `CLAUDE.md` §8.1; P-06 and P-07 are approved; P-08 has a TD default.
+2. **Before M2 contract-facing outputs are finalized:** C-10 (approved 2026-10-31; D-E2 open, revisit in M8).
 3. **Before M3 is finished:** P-23.
-4. **Before M5 is finished:** P-25 / C-05, C-03, C-09, P-30.
+4. **Before M5 is finished:** P-25 / C-05, C-03, P-30 (C-09 approved 2026-10-31).
 5. **Before M6 is finished:** P-11, P-15, P-34, P-37, P-38, P-39, P-46, P-47, P-48.
-6. **Before M7 is finished:** C-02 / ADR-26. (C-01 / ADR-09, C-08, C-10, C-11, and P-51 approved 2026-10-31.)
+6. **Before M7 is finished:** C-02 / ADR-26. (C-01 / ADR-09, C-08, C-11, P-40, and P-51 approved 2026-10-31; C-10 approved except D-E2, which is non-blocking.)
 7. **Before M8 is finished:** ADR-11 / P-31, P-33, ADR-23.
 8. **Before M9 is finished:** ADR-05/06/07, ADR-22 / P-41, ADR-31 / P-36, ADR-32.
 9. **Before M10 is finished:** ADR-15, ADR-16 / P-42, P-43, C-07, ADR-33.
@@ -1188,6 +1214,6 @@ Items C-03, C-05, and P-41 need amendments to `CLAUDE.md` or the spec before the
 | Calculations, golden values, ranking keys, GDP rules, state transitions | Referenced, not changed (§6, §8.4) |
 | Component boundaries | Orchestrator-only persistence and adapters; pure engines; analyzer composition only inside `run`; compliance and dossier called by the orchestrator (§3, §5) |
 | Contracts reused | All contract sections mapped (§4); no model redefined |
-| Pending and conflicts | All P-01 to P-51, C-01 to C-11, and ADR-01 to ADR-35 classified (§18); P-05 / C-06, C-01, C-08, C-10, C-11, P-27, and P-51 approved by the owner; D-E2 and SAP source precedence open |
+| Pending and conflicts | All P-01 to P-51, C-01 to C-11, and ADR-01 to ADR-35 classified (§18); P-05 / C-06, C-01, C-08, C-11, P-27, P-40, and P-51 approved by the owner; C-10 approved except D-E2 (open, revisit in M8); SAP source precedence open |
 | SAP | No SAP dependency in the default build; access statuses from source documents only; G1 and G2 gated (§11, §16) |
 | Implementation status | Nothing implemented; no test executed |

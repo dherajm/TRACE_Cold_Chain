@@ -4,11 +4,16 @@ UTF-8 encoding, recursively sorted object keys, no insignificant whitespace,
 floating-point values rejected (never coerced), and list order preserved.
 Lists must already be in their documented order; this module never sorts them.
 
-`hash_view` and `compute_dossier_version` (ADR-09B scope) are not here yet:
-their input, the contract-facing `Dossier`, waits on C-10, P-40, and P-51.
+`hash_view` is the only place that defines the hash scope (ADR-09B, C-01,
+owner-confirmed): sections 1 to 9 and the model and dataset versions. It
+excludes the run and variant IDs, the generation time, section 10 (audit
+history, rendered live), any LLM narrative, and the `dossier_version` inside
+section 9, since a hash cannot contain itself.
 """
 
+import hashlib
 import json
+from typing import Any
 
 
 class CanonicalJsonError(ValueError):
@@ -37,3 +42,24 @@ def canonical_json(value: object) -> bytes:
     """Serialize JSON-native data (e.g. `model_dump(mode="json")` output) to canonical UTF-8 bytes."""
     _check(value, "$")
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+HASHED_SECTIONS = range(1, 10)
+
+
+def hash_view(dossier: Any) -> dict[str, Any]:
+    """The hashed projection of a `Dossier` (or its JSON form)."""
+    data = dossier if isinstance(dossier, dict) else dossier.model_dump(mode="json")
+    sections = []
+    for section in data["sections"]:
+        if section["number"] not in HASHED_SECTIONS:
+            continue
+        if section["number"] == 9:
+            section = {**section, "content": {k: v for k, v in section["content"].items() if k != "dossier_version"}}
+        sections.append(section)
+    return {"sections": sections, "versions": data["versions"]}
+
+
+def compute_dossier_version(dossier: Any) -> str:
+    """FR-DOS-07: SHA-256 (hex) of the canonical JSON of the hash view."""
+    return hashlib.sha256(canonical_json(hash_view(dossier))).hexdigest()

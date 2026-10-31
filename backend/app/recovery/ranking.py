@@ -12,9 +12,8 @@ are listed with no rank.
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from app.models.recovery import NOT_COMPARABLE_NOTE
 from app.recovery.evaluate import _CandidateEvaluation
-
-NOT_COMPARABLE_NOTE = "costs not comparable: multiple currencies; no conversion in MVP"
 
 
 @dataclass(frozen=True)
