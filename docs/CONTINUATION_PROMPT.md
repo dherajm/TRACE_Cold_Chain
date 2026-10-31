@@ -27,7 +27,7 @@ You are continuing work on **TRACE**, an SAP Hackfest supply-chain disruption si
 - Python 3.11 with Pydantic v2. From the repository root:
   - `python3.11 -m venv .venv`
   - `.venv/bin/pip install -r backend/requirements.txt -r backend/requirements-dev.txt`
-- Tests, from `backend/`: `../.venv/bin/pytest -W error -q -p no:cacheprovider`. Expected at handoff: **2,806 passed**.
+- Tests, from `backend/`: `../.venv/bin/pytest -W error -q -p no:cacheprovider`. Expected at handoff: **2,860 passed**.
 - Focused suites: `tests/unit/dossier`, `tests/unit/traces`, `tests/unit/compliance`, `tests/unit/interpreter`, `tests/analyzers`, `tests/regression`, `tests/architecture`, `tests/contract`.
 - `graphify-out/` is not committed (it is a local cache). Rebuild it with `graphify update .` if graphify is installed; the CLAUDE.md graphify rules apply once it exists.
 
@@ -91,6 +91,10 @@ Everything below is committed on this branch.
 
 **Open items for the owner:** `Workspace`, `Variant`, `ComparisonView` (and `Dossier`) carry no `source` yet; the M7 open items above (adapter supply-option citation; AC-43 reading; `inventory_units_per_day`; D-E2 in general).
 
-## Your next task: M9 Decision Orchestrator, approval, and audit
+**M9 (complete 2026-11-01, branch `claude/trace-m9-orchestrator`):** `app/orchestrator/` (state machine with P-41, production pipeline, every contracts §11.6 use case, approval guards in contract order, simulated execution, append-only audit, SQLite persistence with immutability triggers, per-decision and per-variant locks), `app/auth/` (demo users from the environment, in-memory 8-hour sessions), `app/models/decision.py`. Tests: `tests/orchestrator/` (AC-04 to AC-09, AC-18, AC-23 PENDING_APPROVAL part, AC-25, EC-DOS-03, EC-WS-07, FR-AUD-04, FR-SEN-14, FR-SEN-15). Approved: ADR-05/06/07/08, ADR-22 / P-41, ADR-23, ADR-31 / P-36, ADR-32, P-44.
 
-Present the M9 plan (TD §16; contracts §11) with recommended answers to its owner decisions (ADR-05/06/07, ADR-22 / P-41, ADR-31 / P-36, ADR-32, P-44, ADR-23), and build only after the owner approves.
+**Open:** intake does not turn dataset records into adapter facts (a route-plan scenario states its shipment quantity and packaging); P-43 and C-07 status codes (M10).
+
+## Your next task: M10 API
+
+Present the M10 plan (TD §16, §7.2 endpoint table) with recommended answers (P-43, C-07, ADR-15/16), and build only after the owner approves.

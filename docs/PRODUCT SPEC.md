@@ -459,6 +459,8 @@ DETECTED → ASSESSED → OPTIONS_GENERATED → COMPLIANCE_CHECKED → PENDING_A
 PENDING_APPROVAL → APPROVED → EXECUTED_SIMULATED
 PENDING_APPROVAL → REJECTED
 RECEIVED | NEEDS_CLARIFICATION | COVERAGE_UNAVAILABLE → WITHDRAWN
+DETECTED | ASSESSED | OPTIONS_GENERATED | COMPLIANCE_CHECKED → WITHDRAWN
+                                        (no valid run succeeded; owner decision P-41, 2026-11-01)
 ```
 
 - Later runs of the decision variant in `PENDING_APPROVAL` update the current dossier and `dossier_version` without changing state. Each such run is audited.
@@ -1557,6 +1559,8 @@ The MVP is accepted when every criterion in §15.1 to §15.5 passes with automat
 | M7 closeout (owner decisions D1 to D6, 2026-11-01): supply-option compliance data is one record per option with the attributes the nine rules read (D1); a supplier is read for `alternate_supplier` and `expedite`, the transferring site for `stock_transfer`, and all nine rules still apply (D2); `shipment_quantity` and `packaging_profile` are required with a route plan, "unknown" accepted (D3); the declared supply-option list is an input, so "no candidates" cites it (D4); a dossier in every run (D5, §7.7); section 10 rendered from the audit log when the dossier is read, outside the hash (D6). | Close AGENT_CONTRACTS.md P-25, C-02, C-05, and the two D-E2 exceptions, so AC-03, AC-19, and AC-23 can be met. | §7.7 sentence and §10.4 shipment row amended. No formula, ranking rule, golden value, or acceptance criterion changed. |
 
 | M8 Simulation Workspace (owner decisions, 2026-11-01): workspace ID = scenario ID (P-31); edits name inputs (P-32); a baseline edit is `VARIANT_LOCKED` 409 (P-33); `changed_outputs` compares values, not provenance, with rank positions as the ranking and `/dossier_version` for the dossier (AC-29); `temperature_excursions` required with a route plan; an edit leaving the current plan's route deselected or excluded is refused (422); `excluded_profile_ids`, `rate_overrides`, and `quotes` are workspace inputs; replay (Should) deferred. | Make the workspace buildable and its outputs citable. | §10.4 rows amended. No formula, ranking rule, golden value, or acceptance criterion changed. |
+
+| M9 Decision Orchestrator (owner decisions, 2026-11-01): SQLite persistence with the audit log in the same database and one transaction per use case (ADR-05 to ADR-07); a decision with no valid run may be withdrawn from `DETECTED` to `COMPLIANCE_CHECKED` (P-41, §7.8); evidence verifications are append-only events (ADR-31 / P-36); any role may change the decision variant, audited (ADR-32); the TD §13.3 audit actions (P-44); non-decision variants take a new evidence basis at their next run (ADR-23); one worker with locks (ADR-08). | Make orchestration, approval, and audit buildable. | §7.8 amended (one transition line). No formula, ranking rule, golden value, or acceptance criterion changed. |
 
 **Unchanged:** inventory conventions and golden values (§8, §11.1, EC-CLK-01 to EC-CLK-16), insulin options and ranking, approval, audit, and provenance safety rules, demo authentication, and SAP integration boundaries.
 

@@ -1437,7 +1437,9 @@ Application layer. Called only by FastAPI route handlers (architecture §9.5). E
 | `APPROVED` | `EXECUTED_SIMULATED` | Approver, explicit execute |
 | `RECEIVED`, `NEEDS_CLARIFICATION`, `COVERAGE_UNAVAILABLE` | `WITHDRAWN` | Authenticated user, reason |
 
-Any other transition returns `INVALID_TRANSITION` †, changes nothing, and is audited (FR-ORC-02). Later decision-variant runs in `PENDING_APPROVAL` update `current_run_id` and `current_dossier_version` without a state change. No exit exists from `DETECTED` to `COMPLIANCE_CHECKED` if a valid run never succeeds: **P-41** (architecture ADR-22).
+Any other transition returns `INVALID_TRANSITION` †, changes nothing, and is audited (FR-ORC-02). Later decision-variant runs in `PENDING_APPROVAL` update `current_run_id` and `current_dossier_version` without a state change. A decision whose valid run never succeeds may be withdrawn from `DETECTED` to `COMPLIANCE_CHECKED` (P-41, resolved 2026-11-01).
+
+**Implemented (M9, 2026-11-01):** `app/models/decision.py::DecisionRecord` (`source = trace_workflow`), `app/orchestrator/` (`state_machine.py`, `pipeline.py`, `orchestrator.py` with every §11.6 use case except the Should and optional ones, `codec.py`, `locks.py`, `persistence/` with SQLite schema, triggers, and repositories), and `app/auth/` (demo users, in-memory sessions). Status codes follow P-43's recommendation (409, 422, 422; the API is M10). C-07 (`CANDIDATE_NOT_COMPLIANT`) is reported as 422 until decided. **Open:** intake does not yet turn dataset records into adapter facts, so a route-plan scenario states its shipment quantity and packaging (D3).
 
 ### 11.5 Recalculation pipeline (one run)
 
@@ -1599,15 +1601,15 @@ All codes are † (Recommended names). Statuses follow architecture §9.4.
 | P-33 | Baseline edit | Error and status | **Resolved** (owner, 2026-11-01): `VARIANT_LOCKED`, 409 |
 | P-34 | Web source | How to identify one for `retrieved_at` | Locator is an `http(s)` URL |
 | P-35 | Excerpt length | Limit | Character limit set in config |
-| P-36 | Verification storage | Without mutating records | Separate verification events (architecture ADR-31) |
+| P-36 | Verification storage | Without mutating records | **Resolved** (owner, 2026-11-01): separate append-only verification events (ADR-31) |
 | P-37 | Verifying simulated evidence | Status code | 422 |
 | P-38 | Values linked only to simulated evidence | Resulting basis | `simulated` |
 | P-39 | Superseded evidence | Whether it counts toward basis | Only current records count |
 | P-40 | Material-claim kinds | Vocabulary | **Resolved (2026-10-31, owner-directed):** `ClaimKind` = exactly the spec §7.7 list (`number`, `date`, `time`, `quantity`, `cost`, `duration`, `compliance_result`, `external_event_statement`) |
-| P-41 | Stuck pre-approval decisions | Exit transition | Spec decision needed (architecture ADR-22) |
+| P-41 | Stuck pre-approval decisions | Exit transition | **Resolved** (owner, 2026-11-01): `WITHDRAWN` from `DETECTED` to `COMPLIANCE_CHECKED`; spec §7.8 amended |
 | P-42 | Unknown IDs | Status | 404 (architecture ADR-16) |
 | P-43 | Status codes for invalid transition, candidate not in dossier, dossier-invalid edit | Codes | 409, 422, 422 |
-| P-44 | Audit action vocabulary | Values | One action per use case and pipeline step |
+| P-44 | Audit action vocabulary | Values | **Resolved** (owner, 2026-11-01): Technical Design §13.3 |
 | P-45 | LLM proposal and summary triggers | Endpoints | Defer until the LLM is verified (architecture ADR-21) |
 | P-46 | Client-supplied `scenario_id` | Format, length, and character-set constraints | — (decision needed) |
 | P-47 | Server-generated fields in `EvidenceInput` | Reject the request (422) or ignore the fields | — (decision needed) |

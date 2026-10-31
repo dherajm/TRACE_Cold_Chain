@@ -19,7 +19,7 @@ from app.models.traces import trace_id_for
 
 # Approved by the owner (2026-10-31). Each accepts trace_workflow only when it has no data lineage.
 WORKFLOW_ONLY_RECORDS = {"ClarificationQuestion", "DecisionRecord", "AuditEntry"}
-IMPLEMENTED_WORKFLOW_ONLY = {"AuditEntry"}  # D6 (2026-11-01); the others wait for M6 records and M9
+IMPLEMENTED_WORKFLOW_ONLY = {"AuditEntry", "DecisionRecord"}  # D6 and M9 (2026-11-01); ClarificationQuestion waits
 
 SI = {"ref": {"kind": "fact", "id": "f-1", "path": None}, "basis": "user_provided", "value": 1, "rule_ids": ["R"]}
 TV = {"value": 1, "null_meaning": None, "unit": None, "basis": "user_provided", "source": "user_input",
@@ -256,3 +256,16 @@ def test_data_bearing_model_rejects_trace_workflow(name: str) -> None:
     data = {**EXAMPLES[name], "source": "trace_workflow"}
     with pytest.raises(ValidationError, match="trace_workflow"):
         MODELS[name].model_validate(data)
+
+
+DECISION = {"decision_id": "scn-1", "state": "RECEIVED", "analyzer": None, "workspace_id": None,
+            "decision_variant_id": None, "current_run_id": None, "current_dossier_version": None,
+            "recommended_candidate_id": None, "source": "trace_workflow", "approval": None, "rejection": None,
+            "execution": None, "withdrawal": None}
+
+
+def test_the_decision_record_is_trace_workflow_only() -> None:  # D-C: no data lineage of its own
+    assert MODELS["DecisionRecord"].model_validate(DECISION).source == Source.TRACE_WORKFLOW
+    for source in ("user_input", "simulated"):
+        with pytest.raises(ValidationError, match="trace_workflow"):
+            MODELS["DecisionRecord"].model_validate({**DECISION, "source": source})
