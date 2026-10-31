@@ -178,7 +178,8 @@ When the horizon is empty, `empty_horizon` is used for every field that permits 
 | `analyzer_version` | `str` | Value not defined: **P-08** |
 | `ttce_time_version` | `str` | `ttce-time-v1` (spec §9.2) |
 | `ttce_cost_version` | `str` | `ttce-cost-v1` (spec §9.3) |
-| `clock_conventions_version` | `str` | Value not defined: **P-08** |
+| `clock_conventions_version` | `str` | `clock-v1` (owner-approved 2026-10-31; P-08 for the clock) |
+| `recovery_planner_version` | `str` | `recovery-planner-v1`. Required (owner-approved 2026-10-31; C-11) |
 | `rule_packs` | `list[{rule_pack_id: str, rule_pack_version: str, rule_set_version: str}]` | e.g., `gdp_cold_chain_demo`, version `v2`. Whether `rule_set_version` (FR-GDP-05) equals the pack version is **C-09**. |
 | `dataset_version` | `str` | The dataset is named `sim-network-v1`. Whether that name is also the version string is **P-08**. |
 
@@ -724,8 +725,8 @@ No `receipt_timing` input exists. The convention is fixed at `start_of_day` and 
 | `maintains_safety_stock` | `bool` | `K(d) ≤ 0` on every horizon day (true for an empty horizon) |
 | `ignored_receipts` † | `list[{day, quantity}]` | Receipts on or after Day *A* (spec §8.2) |
 | `receipt_timing` | `Literal["start_of_day"]` | |
-| `clock_conventions_version` | `str` | **P-08** |
-| `trace` | `list[TraceEntry]` | The spec defines no formula IDs for the Stock-out Clock, although FR-TRC-01 needs one for every output: **C-08** |
+| `clock_conventions_version` | `str` | `clock-v1` |
+| `trace` | `list[TraceEntry]` | Rule IDs `CLK-01` to `CLK-08`, version `clock-v1` (spec §8.3; C-08 resolved) |
 
 **`DayProjection`**: `{day: Day, receipts: InventoryUnits, demand: InventoryUnits, demand_met: InventoryUnits, unmet_demand: InventoryUnits, end_of_day_inventory: InventoryUnits}` (FR-CLK-03).
 
@@ -845,7 +846,9 @@ Order by, in sequence (FR-REC-04, `CLAUDE.md` §5):
 3. lower `resulting_total_unmet_demand`;
 4. earlier `arrival_day`;
 5. lower cost; `unknown` cost after every known cost; all costs treated as unknown when not comparable (spec §9.4);
-6. `candidate_id` ascending. The collation for string ordering is **P-27** (recommended: Unicode code-point order).
+6. `candidate_id` ascending, by Unicode code point (P-27, owner-confirmed 2026-10-31).
+
+Rule IDs `REC-RANK-01` to `REC-RANK-06` name these six keys in order, and `REC-SELECT-01` names the recommendation rule, all with version `recovery-planner-v1` (spec §10.7; C-11 resolved).
 
 Ranking happens before compliance and never removes a candidate. Candidates that cannot be evaluated are listed with `rank = null` (FR-REC-05).
 
@@ -1182,8 +1185,8 @@ Section 8 must list:
 | `trace_id` | `Id` | Yes |
 | `source` | `Source` | Yes; record-level source (NFR-07, AC-11); value for TRACE-computed trace entries remains **C-10** (§1.6) |
 | `output_ref` | `str` | Yes (path format **P-07**) |
-| `rule_id` | `str` | Yes (TT-xx, TC-xx, TQ-xx, GDP-xx, ranking, or selection rule; Clock IDs **C-08**) |
-| `rule_version` | `str` | Yes |
+| `rule_id` | `str` | Yes: `TT-xx`, `TC-xx`, `TQ-xx`, `GDP-xx`, `CLK-01` to `CLK-08` (spec §8.3), `REC-RANK-01` to `REC-RANK-06`, or `REC-SELECT-01` (spec §10.7) |
+| `rule_version` | `str` | Yes: `ttce-time-v1` / `ttce-cost-v1` for TTCE rules, `clock-v1` for CLK rules, `recovery-planner-v1` for REC rules, the rule-pack version for GDP rules |
 | `inputs` | `list[SupportingInput]` | Yes |
 | `intermediate_values` | `dict[str, JSON]` | Yes; may be empty |
 
@@ -1412,7 +1415,7 @@ All codes are † (Recommended names). Statuses follow architecture §9.4.
 | P-05 | Unknown vs. "does not occur" representation | Envelope shape | **Approved by owner:** `TracedValue` as in §1.3, including `null_meaning`. Recorded in spec §7.1 and `CLAUDE.md` §8.1. |
 | P-06 | Unit vocabulary | Unit strings for facts and values | Small fixed set: `inventory_units`, `hours`, `day`, `kg`, `celsius`, `minor_units`, `basis_points` |
 | P-07 | Output paths | Format for `changed_outputs`, `dependent_outputs`, `output_ref`, and `InputRef.path` | Dot-separated JSON paths with candidate IDs as keys |
-| P-08 | Version strings | `analyzer_version`, `clock_conventions_version`, dataset version value | Semantic strings such as `transport_disruption-v1`, `clock-v1`; dataset version from its manifest |
+| P-08 | Version strings | `analyzer_version`, `clock_conventions_version`, dataset version value | **`clock_conventions_version = clock-v1` approved by the owner (2026-10-31).** Still recommended: `transport_disruption-v1`; dataset version from its manifest |
 | P-09 | Unmapped facts | Field to mark them | `mapping_status` |
 | P-10 | Keyword table | File structure | List of `{phrase, type, subtype}` with a version |
 | P-11 | Evidence and assumptions on intake facts | Whether `structured_facts` may carry them | Allow `evidence_ids`; assumptions via clarification only |
@@ -1431,7 +1434,7 @@ All codes are † (Recommended names). Statuses follow architecture §9.4.
 | P-24 | Zero-quantity receipts | Valid or not | Allow 0 (non-negative per FR-CLK-02) |
 | P-25 | Supply-option compliance attributes | Field names for the nine rules | Define per rule in the rule-pack config |
 | P-26 | Candidate IDs | Derivation | `profile_id` or `option_id`; uniqueness enforced |
-| P-27 | Candidate-ID ordering | Collation | Unicode code-point order |
+| P-27 | Candidate-ID ordering | Collation | **Approved by owner (2026-10-31):** Unicode code-point order; never insertion order or locale collation |
 | P-28 | Rule-pack config file | Structure | JSON with pack ID, version, thresholds, rule list |
 | P-29 | Rule reason codes | Vocabulary beyond `insufficient_data` | Small enum per rule plus free text |
 | P-30 | Applicable rules | Definition | All nine always apply for `gdp_cold_chain` |
@@ -1472,9 +1475,10 @@ These are identified, not resolved.
 | C-05 | `GDP-PARTNER-01`, `GDP-PARTNER-02`, and `GDP-TRANSIT-01` are defined for transport alternatives in the spec. `CLAUDE.md` adds supply-option meanings, but no attribute names exist. | Spec §10.8 vs. `CLAUDE.md` §6 | Supply-option attributes pending (P-25) |
 | C-06 | The spec uses the literal `unknown` for inputs and statuses and `null` for "does not occur", without a single representation | Spec §7.6, §8.1, §9.5 | **Resolved:** P-05 approved; recorded in spec §7.1 and `CLAUDE.md` §8.1 |
 | C-07 | Approving a non-compliant candidate returns "403 or 422" | EC-ORC-01 | One code must be chosen (architecture ADR-15) |
-| C-08 | Every output needs a formula or rule ID in its trace, but Stock-out Clock rules have no IDs | FR-TRC-01, FR-TRC-04 vs. spec §8 | Clock trace entries cannot be completed as specified. Recommended: add Clock rule IDs to the spec. |
+| C-08 | Every output needs a formula or rule ID in its trace, but Stock-out Clock rules have no IDs | FR-TRC-01, FR-TRC-04 vs. spec §8 | **Resolved** (2026-10-31): owner approved `CLK-01` to `CLK-08` with rule version `clock-v1` (spec §8.3, `CLAUDE.md` §3.3). |
 | C-09 | `rule_set_version` (FR-GDP-05) vs. rule-pack `version` (FR-CMP-01) | Spec §10.8 | Whether these are the same string is unclear |
 | C-10 | FR-API-20 and AC-11 require `source` on every record, but the `Source` values name only originating systems (`simulated`, `user_input`, `sap_hana_cloud`, `sap_genai_hub`), not TRACE itself | Spec §7.1 vs. FR-API-20, NFR-07, AC-11 | Established assignments and the unresolved categories are listed in §1.6 items 5 and 6. The `source` value for TRACE-computed and mixed-origin records is undefined; AC-11 restricts it to `simulated` or `user_input` in the MVP. Blocks final response contracts for those models, their AC-11 `source` checks, and FR-UI-14 badge behavior (§1.6 item 7); does not block engine development. |
+| C-11 | FR-TRC-01 needs a rule ID for every output, and FR-TRC-02 ends the recommendation trace at a "selection rule", but no document defined IDs for the six ranking keys or the selection rule | FR-TRC-01, FR-TRC-02, AC-43 vs. spec §10.7, `CLAUDE.md` §5 | **Resolved** (2026-10-31): owner approved `REC-RANK-01` to `REC-RANK-06` (the FR-REC-04 keys in order) and `REC-SELECT-01` (highest-ranked compliant candidate, or `null`), with rule version `recovery-planner-v1`, recorded as the required `VersionSet.recovery_planner_version` (spec §10.7, `CLAUDE.md` §5). |
 
 ---
 

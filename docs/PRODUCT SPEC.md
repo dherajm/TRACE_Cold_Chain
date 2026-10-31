@@ -279,7 +279,7 @@ This is a conceptual contract. Interface names may change during implementation.
 | ARCH-06 | M | Compliance rule packs are separate from analyzers and versioned, and are evaluated by the shared compliance framework. |
 | ARCH-07 | M | All data access goes through adapters called by the orchestrator. The simulated adapter is the default. Engines receive data as arguments. |
 | ARCH-08 | M | The insulin and TF-1 fixtures exist only as simulated data and tests. No production code path references their IDs, names, or values. |
-| ARCH-09 | M | Every model carries a version (`clock_conventions_version`, `ttce-time-v1`, `ttce-cost-v1`, rule-pack versions, dataset version), recorded in each run and dossier. |
+| ARCH-09 | M | Every model carries a version (`clock_conventions_version`, `ttce-time-v1`, `ttce-cost-v1`, `recovery_planner_version`, rule-pack versions, dataset version), recorded in each run and dossier. |
 | ARCH-10 | M | LLM assistance is isolated. Its outputs pass deterministic validators (FR-LLM-08) and reach engines only as facts a human has confirmed. |
 | ARCH-11 | M | Engines are reusable libraries with no analyzer-specific state, so a future analyzer (e.g., `tariff_change`) can reuse the TTCE. |
 
@@ -385,7 +385,7 @@ Evidence records are immutable. A correction creates a superseding record, and b
 |--------|--------|
 | **Workspace** | One per scenario, created on `DETECTED`. Holds `baseline_variant_id`, the variant list (at most 10), and `decision_variant_id`. |
 | **Variant** | `variant_id`, `name`, `parent_variant_id`, input overrides (each a fact with its basis), `created_by`, and `locked` (true after its decision is approved). The baseline variant holds the confirmed scenario inputs and is immutable. |
-| **Run** | `run_id`, `variant_id`, `sequence`, the effective-input snapshot (all inputs with bases and references), versions (analyzer, `ttce-time-v1`, `ttce-cost-v1`, `clock_conventions_version`, rule packs, dataset), outputs, calculation trace, dossier and `dossier_version`, `changed_outputs` since the previous run, `created_by`, `created_at`, and `replay_of` (used only once replay, FR-WS-08, is implemented). Runs are immutable. |
+| **Run** | `run_id`, `variant_id`, `sequence`, the effective-input snapshot (all inputs with bases and references), versions (analyzer, `ttce-time-v1`, `ttce-cost-v1`, `clock_conventions_version`, `recovery_planner_version`, rule packs, dataset), outputs, calculation trace, dossier and `dossier_version`, `changed_outputs` since the previous run, `created_by`, `created_at`, and `replay_of` (used only once replay, FR-WS-08, is implemented). Runs are immutable. |
 
 ### 7.6 Transport network data model
 
@@ -454,7 +454,7 @@ RECEIVED | NEEDS_CLARIFICATION | COVERAGE_UNAVAILABLE → WITHDRAWN
 
 ## 8. Inventory Impact Engine: calculation conventions
 
-These conventions come from `CLAUDE.md` §3 and bind the Stock-out Clock. They are versioned as `clock_conventions_version`. Model conventions appear in the dossier as `assumption` (`model_convention`).
+These conventions come from `CLAUDE.md` §3 and bind the Stock-out Clock. They are versioned as `clock_conventions_version = "clock-v1"`. Model conventions appear in the dossier as `assumption` (`model_convention`).
 
 - **Units:** inventory units (e.g., packs or pens), not International Units (IU) of insulin. Wherever this spec says "units", it means inventory units.
 - **Day numbering:** Day 1 is the first day of the horizon, which is the analysis start. Opening inventory is on hand at the start of Day 1. All days are relative to Day 1. An optional calendar `analysis_start_date` is for display only.
@@ -517,6 +517,21 @@ Rules:
 - **Empty horizon.** When *A* = 1 there are no horizon days, both quantities are `0`, and both needed-by days are `null`. This holds even when opening is below safety stock and even when receipts are scheduled.
 - **No receipts.** When there are no in-horizon receipts, `R(d) = 0` and both maxima fall on Day *A* − 1. The formulas then reduce to `max(0, demand × (A − 1) − opening)` and `max(0, demand × (A − 1) + safety_stock − opening)`, which produce the canonical insulin values of 420 units by Day 11 and 1,260 units by Day 9 (§11.1).
 - **Definitions used by the Recovery Planner.** A projection *prevents stock-out* when `S(d) ≤ 0` on every horizon day. It *maintains safety stock* when `K(d) ≤ 0` on every horizon day, meaning every day's demand is fully met and no end-of-day inventory is below safety stock.
+
+### 8.3 Stock-out Clock rule IDs
+
+Calculation traces (FR-TRC-01) cite these IDs, each with rule version `clock-v1`. They name the calculations in §8 to §8.2 and change no formula or convention. They are distinct from the `EC-CLK-nn` edge-case IDs (§14.1). (Owner decision, 2026-10-31; resolves AGENT_CONTRACTS.md C-08.)
+
+| Rule ID | Calculation |
+|---------|-------------|
+| `CLK-01` | Daily inventory projection and horizon roll-forward (Days 1 to *A* − 1; start-of-day receipts; receipts on or after Day *A* ignored) |
+| `CLK-02` | Days of cover |
+| `CLK-03` | Safety-stock breach day |
+| `CLK-04` | Stock-out day |
+| `CLK-05` | Last fully covered day |
+| `CLK-06` | Uncovered days, total unmet demand, and minimum end-of-day inventory |
+| `CLK-07` | Receipt-aware stock-out deficit `S(d)`, extra units to avoid stock-out, its needed-by day, and `prevents_stockout` |
+| `CLK-08` | Receipt-aware safety-stock deficit `K(d)`, extra units to maintain safety stock, its needed-by day, and `maintains_safety_stock` |
 
 ---
 
@@ -769,6 +784,18 @@ Input schema for `transport_disruption`. Accepted bases for required inputs: `us
 | FR-REC-06 | M | Return an empty candidate list, with a clear status, when none exist. This is not an error. |
 | FR-REC-07 | M | Across candidates in different currencies, apply §9.4. There is no conversion and no blocking error. |
 | FR-REC-08 | O | Support an `allocation` option type after MVP, only with an explicit flag that it requires business and clinical review. |
+
+**Rule IDs.** Calculation traces (FR-TRC-01, FR-TRC-02) cite these IDs for the FR-REC-04 ranking keys and the FR-DOS-04 selection rule, each with rule version `recovery-planner-v1` (`recovery_planner_version`). They change no ranking semantics: ranking precedes compliance filtering, never removes a candidate, leaves unknown-arrival candidates listed but unranked, and is not affected by compliance; the approver may choose any compliant candidate. Candidate IDs are unique and compared by Unicode code point. (Owner decision, 2026-10-31; resolves AGENT_CONTRACTS.md C-11 and confirms P-27.)
+
+| Rule ID | Rule |
+|---------|------|
+| `REC-RANK-01` | `prevents_stockout` true first |
+| `REC-RANK-02` | `maintains_safety_stock` true first |
+| `REC-RANK-03` | Lower resulting total unmet demand before arrival |
+| `REC-RANK-04` | Earlier arrival day |
+| `REC-RANK-05` | Lower cost; `unknown` after every known cost |
+| `REC-RANK-06` | Candidate ID ascending, by Unicode code point |
+| `REC-SELECT-01` | Recommendation: the highest-ranked compliant candidate, or `null` if no ranked candidate is compliant |
 
 ### 10.8 Compliance Engine (FR-CMP) and GDP demonstration pack v2 (FR-GDP)
 
@@ -1502,6 +1529,7 @@ The MVP is accepted when every criterion in §15.1 to §15.5 passes with automat
 | Consistency and prioritization pass: weather inputs are rejected only for elements with no weather-delay table (missing mode or condition entries run with "not modelled"); capacity inputs still require a capacity-delay table. Run replay is now Should (FR-WS-08, FR-API-21, FR-UI-18) and run-history navigation Deferred (FR-WS-17, FR-UI-19). | Resolve the weather-control inconsistency; keep the MVP focused on the interactive simulator. | AC-35, AC-42, and AC-14 clarified. EC-TTC-12 split into 12 and 12a. AC-40 moved to §15.6 (Should). No expected value changed. |
 | Documentation consistency pass: references to `CLAUDE.md` sections updated to its current numbering; §17.3 now records the completed synchronization. | Keep the two documents aligned. | None. No requirement or expected value changed. |
 | Representation of unknown and absent values: the owner approved the `TracedValue` structure (AGENT_CONTRACTS.md §1.3, P-05), recorded in §7.1 and `CLAUDE.md` §8.1. Closes AGENT_CONTRACTS.md C-06. | One representation that separates "unknown" from "does not occur". | None. No calculation or expected value changed. |
+| Rule IDs for traces: Stock-out Clock `CLK-01` to `CLK-08` (§8.3, `clock-v1`) and Recovery Planner `REC-RANK-01` to `REC-RANK-06` and `REC-SELECT-01` (§10.7, `recovery-planner-v1`, added to ARCH-09 and the run versions). Candidate IDs compare by Unicode code point. Owner decisions, 2026-10-31; resolve AGENT_CONTRACTS.md C-08 and C-11 and confirm P-27. | FR-TRC-01 and FR-TRC-02 need a rule ID for every output and for the selection rule. | None. No formula, ranking rule, golden value, or acceptance criterion changed. |
 
 **Unchanged:** inventory conventions and golden values (§8, §11.1, EC-CLK-01 to EC-CLK-16), insulin options and ranking, approval, audit, and provenance safety rules, demo authentication, and SAP integration boundaries.
 

@@ -707,7 +707,7 @@ flowchart LR
 A run stores:
 
 - the effective-input snapshot with bases and references;
-- the versions of the analyzer, `ttce-time-v1`, `ttce-cost-v1`, `clock_conventions_version`, rule packs, and dataset;
+- the versions of the analyzer, `ttce-time-v1`, `ttce-cost-v1`, `clock_conventions_version` (`clock-v1`), `recovery_planner_version` (`recovery-planner-v1`), rule packs, and dataset;
 - the outputs, the trace, the dossier and `dossier_version`, and `changed_outputs`;
 - `created_by`, `created_at`, and `replay_of` (Should).
 
@@ -727,7 +727,7 @@ Runs are never updated or deleted (Confirmed: spec §6.6, §7.5). Replay (Should
 
 ### 7.7 Model and dataset version tracking
 
-Each run and dossier records the analyzer ID and version, `ttce-time-v1`, `ttce-cost-v1`, `clock_conventions_version`, the rule-pack ID and version, and the dataset version (Confirmed: ARCH-09). `GET /health` exposes dataset and model versions (FR-API-19). Version strings are constants in the code of each engine, and in the version manifest of the dataset and each rule pack (Recommended).
+Each run and dossier records the analyzer ID and version, `ttce-time-v1`, `ttce-cost-v1`, `clock_conventions_version` (`clock-v1`), `recovery_planner_version` (`recovery-planner-v1`), the rule-pack ID and version, and the dataset version (Confirmed: ARCH-09; the two values were approved by the owner on 2026-10-31). Trace entries cite rule IDs with their versions: `TT`/`TC`/`TQ` (`ttce-time-v1`, `ttce-cost-v1`), `CLK-01` to `CLK-08` (`clock-v1`), `REC-RANK-01` to `REC-RANK-06` and `REC-SELECT-01` (`recovery-planner-v1`), and `GDP` (rule-pack version). `GET /health` exposes dataset and model versions (FR-API-19). Version strings are constants in the code of each engine, and in the version manifest of the dataset and each rule pack (Recommended).
 
 ---
 

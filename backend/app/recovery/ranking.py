@@ -3,7 +3,8 @@
 Keys, in order: (1) prevents stock-out first; (2) maintains safety stock
 first; (3) lower total unmet demand before arrival; (4) earlier arrival day;
 (5) lower cost, unknown after every known cost; (6) candidate ID ascending, by
-Unicode code point (P-27, Technical Design default). Ranking happens before
+Unicode code point (P-27, owner-confirmed). Rule IDs REC-RANK-01 to REC-RANK-06
+are in app.recovery.rules (RANKING_RULE_KEYS maps them to these keys). Ranking happens before
 compliance and never removes a candidate; candidates that cannot be evaluated
 are listed with no rank.
 """

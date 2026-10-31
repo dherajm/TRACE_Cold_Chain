@@ -99,7 +99,7 @@ optional LLM assistance
 
 ## 3. Inventory calculations: Stock-out Clock (spec §8)
 
-These conventions are versioned as `clock_conventions_version`, and they bind the Stock-out Clock for every scenario.
+These conventions are versioned as `clock_conventions_version = "clock-v1"`, and they bind the Stock-out Clock for every scenario.
 
 ### 3.1 Conventions (must be explicit in code and tested)
 
@@ -149,6 +149,21 @@ Rules:
 - **Empty horizon.** When *A* = 1, both quantities are `0` and both needed-by days are `null`. This holds even when opening is below safety stock and even when receipts are scheduled.
 - **No receipts.** With no in-horizon receipts, both maxima fall on Day *A* − 1. The formulas then reduce to `max(0, demand × (A − 1) − opening)` and `max(0, demand × (A − 1) + safety_stock − opening)`.
 - **Recovery Planner definitions.** A projection *prevents stock-out* when `S(d) ≤ 0` on every horizon day. It *maintains safety stock* when `K(d) ≤ 0` on every horizon day.
+
+### 3.3 Rule IDs (spec §8.3)
+
+Calculation traces cite these IDs, each with rule version `clock-v1` (owner decision C-08, 2026-10-31). They name the calculations above and change no formula. They are not the `EC-CLK-nn` edge-case IDs.
+
+| Rule ID | Calculation |
+|---------|-------------|
+| `CLK-01` | Daily inventory projection and horizon roll-forward (Days 1 to *A* − 1; start-of-day receipts; receipts on or after Day *A* ignored) |
+| `CLK-02` | Days of cover |
+| `CLK-03` | Safety-stock breach day |
+| `CLK-04` | Stock-out day |
+| `CLK-05` | Last fully covered day |
+| `CLK-06` | Uncovered days, total unmet demand, and minimum end-of-day inventory |
+| `CLK-07` | Receipt-aware stock-out deficit `S(d)`, extra units to avoid stock-out, its needed-by day, and `prevents_stockout` |
+| `CLK-08` | Receipt-aware safety-stock deficit `K(d)`, extra units to maintain safety stock, its needed-by day, and `maintains_safety_stock` |
 
 ---
 
@@ -259,6 +274,18 @@ Every dossier that uses the TTCE states these limitations.
   6. candidate ID ascending.
 - Ranking happens before compliance filtering and never removes a candidate. Candidates with an unknown arrival are listed but not ranked.
 - **Recommendation:** the highest-ranked compliant candidate, or `null` if none is compliant. The approver may choose any compliant candidate.
+- **Candidate IDs** are unique and compared by Unicode code point, never by insertion order or locale collation (P-26; P-27 owner-confirmed 2026-10-31). Compliance never changes a rank.
+- **Rule IDs** (spec §10.7; owner decision C-11, 2026-10-31). Calculation traces cite them, each with rule version `recovery-planner-v1`:
+
+| Rule ID | Rule |
+|---------|------|
+| `REC-RANK-01` | `prevents_stockout` true first |
+| `REC-RANK-02` | `maintains_safety_stock` true first |
+| `REC-RANK-03` | Lower resulting total unmet demand before arrival |
+| `REC-RANK-04` | Earlier arrival day |
+| `REC-RANK-05` | Lower cost; `unknown` after every known cost |
+| `REC-RANK-06` | Candidate ID ascending, by Unicode code point |
+| `REC-SELECT-01` | Recommendation: the highest-ranked compliant candidate, or `null` if no ranked candidate is compliant |
 
 ---
 

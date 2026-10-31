@@ -20,6 +20,7 @@ def version_set(**overrides: Any) -> dict[str, Any]:
         "ttce_time_version": "vt",
         "ttce_cost_version": "vc",
         "clock_conventions_version": "vk",
+        "recovery_planner_version": "vr",
         "rule_packs": [{"rule_pack_id": "pack-a", "rule_pack_version": "vp", "rule_set_version": "vs"}],
         "dataset_version": "vd",
         **overrides,
@@ -74,3 +75,22 @@ def test_contract_error_rejects_extra_fields_and_mutation() -> None:
     err = ContractError(code="FIELD_INVALID", field="safety_stock", message="must be a non-negative integer")
     with pytest.raises(ValidationError):
         err.code = "OTHER"
+
+
+def test_recovery_planner_version_is_a_required_field() -> None:
+    # Owner decision C-11 (2026-10-31): required, like every other model version.
+    assert VersionSet.model_fields["recovery_planner_version"].is_required()
+    data = version_set()
+    del data["recovery_planner_version"]
+    with pytest.raises(ValidationError):
+        VersionSet.model_validate(data)
+
+
+def test_approved_component_versions_validate_in_a_version_set() -> None:
+    from app.engines.stockout.rules import CLOCK_CONVENTIONS_VERSION
+    from app.recovery.rules import RECOVERY_PLANNER_VERSION
+
+    vs = VersionSet.model_validate(
+        version_set(clock_conventions_version=CLOCK_CONVENTIONS_VERSION, recovery_planner_version=RECOVERY_PLANNER_VERSION)
+    )
+    assert (vs.clock_conventions_version, vs.recovery_planner_version) == ("clock-v1", "recovery-planner-v1")

@@ -150,8 +150,10 @@ trace/
 │   │   │   │   ├── quotes.py              # TQ-01 … TQ-03
 │   │   │   │   └── estimate.py            # estimate_alternatives(), statuses
 │   │   │   └── stockout/
+│   │   │       ├── rules.py               # rule IDs CLK-01 … CLK-08, version "clock-v1"
 │   │   │       └── clock.py               # project_inventory()
 │   │   ├── recovery/
+│   │   │   ├── rules.py                   # rule IDs REC-RANK-01 … 06, REC-SELECT-01, version "recovery-planner-v1"
 │   │   │   ├── candidates.py              # build_candidates()
 │   │   │   ├── evaluate.py                # evaluate_candidate()
 │   │   │   └── ranking.py                 # rank_candidates() — six keys
@@ -288,7 +290,7 @@ Every module below is pure unless marked **shell**. "Contract" refers to `AGENT_
 | Contract | §10.4 `TraceEntry`; FR-TRC-01 to FR-TRC-05 |
 | Class | `TraceBuilder(id_generator)` with `record(output_ref, rule_id, rule_version, inputs: list[SupportingInput], intermediate: dict) -> trace_id` and `entries() -> list[TraceEntry]`. Engines receive a builder or return entries; they never persist. |
 | Validation | `validate_trace_coverage(outputs, entries)`: every output that carries a `trace_id` must resolve (FR-TRC-04). Output path format: P-07 (TD decision: dot paths). |
-| Open | C-08: Stock-out Clock rule IDs do not exist. Clock trace entries cannot pass FR-TRC-04 until the owner adds IDs (§18). |
+| Rule IDs | All defined: `TT`/`TC`/`TQ` (`engines/ttce/rules.py`), `CLK-01` to `CLK-08` with `clock-v1` (`engines/stockout/rules.py`; C-08 resolved 2026-10-31), `REC-RANK-01` to `REC-RANK-06` and `REC-SELECT-01` with `recovery-planner-v1` (`recovery/rules.py`; C-11 resolved 2026-10-31), `GDP` (rule pack). Each module also maps its rules to the outputs they produce. |
 | Tests | EC-TRC-01; AC-43 |
 
 ### 3.12 Audit Log: `app/orchestrator/audit.py` + `audit_entries` table
@@ -439,7 +441,7 @@ Integers only. *A* must be ≥ 1 and known (contracts §5.2). Callers build `Unk
 
 **Golden tests:** insulin (days of cover 10, breach Day 9, stock-out Day 11, last fully covered Day 10, 1 uncovered day, 420 unmet, 420 by Day 11, 1,260 by Day 9); EC-CLK-01 to EC-CLK-16; TF-1 baseline (*A* 38: breach Day 11, stock-out Day 13, unmet 12,500, 12,500 by Day 13, 13,500 by Day 11); the insulin demand-500 what-if.
 
-**Trace gap:** C-08 (no rule IDs). Calculations proceed; trace completeness waits for the owner (§18).
+**Rule IDs:** `CLK-01` to `CLK-08`, version `clock-v1`, in `engines/stockout/rules.py`, with `CLOCK_RULE_OUTPUTS` mapping each rule to its kernel outputs (C-08 resolved 2026-10-31). Contract-facing trace entries still wait on C-10.
 
 ### 6.3 Recovery Planner: `app/recovery/`
 
@@ -448,10 +450,12 @@ Integers only. *A* must be ≥ 1 and known (contracts §5.2). Callers build `Unk
 | `build_candidates(estimates, supply_options) -> list[CandidateDraft]` | FR-REC-01 | Candidate ID = `profile_id` or `option_id` (P-26, TD decision); a duplicate raises `PLANNER_DUPLICATE_CANDIDATE_ID` |
 | `evaluate_candidate(draft, baseline_arrival, inventory, receipts, trace) -> CandidateEvaluation` | FR-REC-02, FR-REC-03 | Alternative: Clock with its own *A*. Supply option: Clock with baseline *A* plus a receipt. Unknown arrival → not evaluable. |
 | `cost_comparability(candidates) -> CostComparability` | Spec §9.4 | More than one currency → all costs unknown for ranking, plus the fixed note |
-| `rank_candidates(evaluations, comparability) -> list[CandidateEvaluation]` | FR-REC-04, FR-REC-05; `CLAUDE.md` §5 | Sort key: `(not k1, not k2, k3, k4, (k5 is unknown, k5), k6)`, with `k6` compared by Unicode code point (P-27, TD decision). Non-evaluable candidates get `rank = None`. Ranking-key values are recorded in the trace. |
+| `rank_candidates(evaluations, comparability) -> list[CandidateEvaluation]` | FR-REC-04, FR-REC-05; `CLAUDE.md` §5 | Sort key: `(not k1, not k2, k3, k4, (k5 is unknown, k5), k6)`, with `k6` compared by Unicode code point (P-27, owner-confirmed 2026-10-31). Non-evaluable candidates get `rank = None`. Ranking-key values are recorded in the trace. |
 | `plan_candidates(req: PlannerRequest, trace) -> PlannerResult` | Orchestrates the above | `no_candidates` status when empty |
 
 **Recommendation preparation:** the Planner stops at ranking. `orchestrator/recommendation.py` chooses the highest-ranked candidate with `compliant = true` after compliance (FR-ORC-03).
+
+**Rule IDs:** `recovery/rules.py` defines `REC-RANK-01` to `REC-RANK-06` (mapped by `RANKING_RULE_KEYS` to `k1` … `k6`, in precedence order), `REC-SELECT-01` (the recommendation rule applied after compliance), and `RECOVERY_PLANNER_VERSION = "recovery-planner-v1"`, recorded as `VersionSet.recovery_planner_version` (C-11 resolved 2026-10-31).
 
 **Golden tests:**
 - insulin: B 1, A 2, C 3, recommended OPT-A; at demand 500, recommended OPT-A with `prevents_stockout = false`;
@@ -963,17 +967,17 @@ No SAP credentials are needed. To reset local data, delete the file at `TRACE_DB
 
 This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of done: its tests are written and pass, the import rules hold, nothing in `CLAUDE.md` §14 is ticked without passing tests, and the report states exactly what ran (`CLAUDE.md` §13).
 
-**Cross-cutting C-10 gate:** Across M2–M10, deterministic calculation / ranking / compliance kernels that do not read `source` may be implemented and tested, but affected milestones cannot be reported contract-complete until the owner resolves C-10. No incomplete or placeholder Pydantic output models are permitted. Contract-model, pipeline-integration, persistence, and API tests for affected records follow only after source assignment rules are approved. C-08 separately blocks trace-complete Stock-out Clock outputs until Clock rule IDs are defined; it does not block numerical Clock golden-value tests.
+**Cross-cutting C-10 gate:** Across M2–M10, deterministic calculation / ranking / compliance kernels that do not read `source` may be implemented and tested, but affected milestones cannot be reported contract-complete until the owner resolves C-10. No incomplete or placeholder Pydantic output models are permitted. Contract-model, pipeline-integration, persistence, and API tests for affected records follow only after source assignment rules are approved. C-08 was resolved on 2026-10-31 (`CLK-01` to `CLK-08`, `clock-v1`).
 
 | Milestone | `CLAUDE.md` step | Modules | Depends on | Tests | Acceptance focus | Owner decisions needed first |
 |-----------|-----------------|---------|-----------|-------|------------------|------------------------------|
 | **M1 Skeleton and contracts** | 1 | Repo files, `config.py`, `models/`, `pytest.ini`, `.env.example`, `.gitignore`, architecture tests | — | `contract/`, `architecture/` | AC-13 | P-06, P-07, P-08 (TD defaults acceptable). P-05 is approved. |
-| **M2 Stock-out Clock** | 2 | `engines/stockout/`, `traces/builder.py` (core) | M1 | `unit/engines/stockout`, `regression/test_insulin_clock.py`, `test_receipt_aware.py` | AC-01, AC-17, EC-CLK-01 to EC-CLK-16 | C-10 before contract-facing `InventoryImpact` construction/validation; C-08 before trace-complete run outputs. Numerical Clock kernels and golden-value tests can proceed without either decision. |
+| **M2 Stock-out Clock** | 2 | `engines/stockout/`, `traces/builder.py` (core) | M1 | `unit/engines/stockout`, `regression/test_insulin_clock.py`, `test_receipt_aware.py` | AC-01, AC-17, EC-CLK-01 to EC-CLK-16 | C-10 before contract-facing `InventoryImpact` construction/validation (C-08 resolved). Numerical Clock kernels and golden-value tests can proceed. |
 | **M3 TTCE** | 3 | `engines/ttce/`, the TF-1 subset of `data/simulated/`, `adapters/simulated.py` (loader) | M1 | `unit/engines/ttce`, `regression/test_tf1_*` (TTCE parts) | AC-26, AC-27, EC-TTC-* | P-23 (quote window); P-22 is a TD default. C-10 gates contract-facing estimate and cost-line models. |
-| **M4 Recovery Planner** | 4 | `recovery/` | M2, M3 | `unit/recovery`, insulin and TF-1 ranking regressions | AC-02, AC-28, EC-REC-* | P-26 and P-27 are TD defaults; C-10 gates contract-facing `CandidateEvaluation` outputs. |
+| **M4 Recovery Planner** | 4 | `recovery/` | M2, M3 | `unit/recovery`, insulin and TF-1 ranking regressions | AC-02, AC-28, EC-REC-* | P-26 is a TD default; P-27 owner-confirmed; rule IDs per C-11 (resolved). C-10 gates contract-facing `CandidateEvaluation` outputs. |
 | **M5 Compliance Engine** | 5 | `compliance/` + rule pack v2 | M1, M3 | `unit/compliance`, `regression/test_insulin_compliance.py` | AC-03, AC-30 to AC-33, EC-GDP-* | **P-25 / C-05, C-03, C-09, P-30**; C-10 gates contract-facing `ComplianceResult` outputs. |
 | **M6 Interpreter, Evidence, Router** | 6 | `interpreter/`, `evidence/`, `router/`, `analyzers/base.py`, analyzer `schema.py` + `coverage.py` | M1 | `unit/interpreter`, `unit/evidence`, `unit/router`, `analyzers/` | AC-21, AC-22, AC-24, EC-SEN-*, EC-EVD-*, EC-RTE-* | **P-11, P-15, P-34, P-37, P-38, P-39, P-46, P-47, P-48**; C-10 gates construction/validation of affected scenario, fact, clarification, routing, and coverage records, plus derived `InputValue` values. P-13 and P-17 are TD defaults; P-50 is deferred outside the MVP. |
-| **M7 Traces and Dossier** | 7 | `traces/`, `dossier/` | M2 to M5 | `unit/dossier`, `unit/traces` | AC-23, EC-DOS-*, EC-TRC-01 | **C-02, C-08, P-51** (C-01 resolved by ADR-09B); C-10 gates contract-facing `TraceEntry`, `MaterialClaim`, and `Dossier` models. P-40 is a TD default, not an owner prerequisite. |
+| **M7 Traces and Dossier** | 7 | `traces/`, `dossier/` | M2 to M5 | `unit/dossier`, `unit/traces` | AC-23, EC-DOS-*, EC-TRC-01 | **C-02, P-51** (C-01 resolved by ADR-09B; C-08 and C-11 resolved); C-10 gates contract-facing `TraceEntry`, `MaterialClaim`, and `Dossier` models. P-40 is a TD default, not an owner prerequisite. |
 | **M8 Simulation Workspace** | 8 | `workspace/`, analyzer `controls.py`, `run.py`, `required_data.py`, `dossier_content.py` | M2 to M7 | `unit/workspace`, `analyzers/`, TF-1 variant regressions | AC-29 to AC-38, AC-39, AC-41, AC-42 | **P-31, P-33, ADR-23**; P-32 is a TD default. C-10 gates contract-facing `Workspace`, `Variant`, and `Run` outputs. |
 | **M9 Orchestrator, persistence, audit, auth** | 9 | `orchestrator/` (incl. `persistence/`, `provenance.py`), `auth/` | M1 to M8 | `orchestrator/`, `persistence/`, `unit/auth` | AC-04 to AC-09, AC-18, AC-25, EC-ORC-*, EC-AUTH-* | **ADR-05/06/07, ADR-22 / P-41, ADR-31 / P-36, ADR-32**; C-10 must already be resolved before end-to-end domain records are assembled. P-43 is an API decision for M10. |
 | **M10 API** | 10 | `api/`, `main.py` | M9 | `api/`, `e2e/` | AC-11, AC-16, AC-19, AC-44, AC-45, AC-46 to AC-49 | **ADR-15, ADR-16 / P-42, P-43, ADR-33, C-07**; all C-10 assignments must be resolved for returned domain records. |
@@ -1060,9 +1064,10 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | C-05 | Supply-option meanings without attribute names | Owner | Define attribute names in the rule pack (with P-25) and in spec §10.8 | Insulin fixture data, `gdp_rules` | M5 (AC-03) |
 | C-06 | `unknown` literal vs. `null` | **Approved** | P-05 `TracedValue` + `null_meaning` convention; recorded in spec §7.1 and `CLAUDE.md` §8.1 | All affected value models | — |
 | C-07 | Non-compliant approval: 403 or 422 | Owner | 422 | `api/errors.py` | M10 |
-| C-08 | Stock-out Clock lacks rule IDs | Owner | Add IDs to spec §8 and `CLAUDE.md` §3, for example `CLK-01` projection, `CLK-02` days of cover, `CLK-03` breach, `CLK-04` stock-out, `CLK-05` last fully covered, `CLK-06` uncovered/unmet, `CLK-07` minimum inventory, `CLK-08` `S(d)` quantity, `CLK-09` `K(d)` quantity, `CLK-10` prevents/maintains. These are a proposal only. | Trace entries for the Clock | M7 (FR-TRC-04) |
+| C-08 | Stock-out Clock lacks rule IDs | **Approved** (owner, 2026-10-31) | `CLK-01` projection and horizon roll-forward, `CLK-02` days of cover, `CLK-03` breach day, `CLK-04` stock-out day, `CLK-05` last fully covered day, `CLK-06` uncovered days, total unmet, minimum inventory, `CLK-07` `S(d)` quantity, needed-by, prevents, `CLK-08` `K(d)` quantity, needed-by, maintains; rule version `clock-v1` (spec §8.3). This supersedes the earlier ten-ID proposal. | `engines/stockout/rules.py` | — |
 | C-09 | `rule_set_version` vs. pack version | Owner | Pack version (`v2`) identifies rules; `rule_set_version` identifies the threshold config file version; both recorded | `VersionSet`, audit | M5 |
 | C-10 | `source` for TRACE-computed records | Owner | Owner to define an assignment rule in spec §7.1 and `CLAUDE.md` §8.1. No preference is stated here, to avoid deciding it by assumption. | `orchestrator/provenance.py` | **M2–M10** (first contract-facing engine outputs in M2; continues through API responses) |
+| C-11 | Ranking and selection rule IDs missing (FR-TRC-01, FR-TRC-02, AC-43) | **Approved** (owner, 2026-10-31) | `REC-RANK-01` to `REC-RANK-06` (FR-REC-04 keys in order) and `REC-SELECT-01` (highest-ranked compliant candidate, or `null`); rule version `recovery-planner-v1`, recorded as the required `VersionSet.recovery_planner_version` (spec §10.7) | `recovery/rules.py`, `models/versions.py` | — |
 
 ### 18.2 Pending Specification items (contracts §13)
 
@@ -1075,7 +1080,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | P-05 | Unknown / null envelope | **Approved** | Contracts §1.3 as written | — |
 | P-06 | Unit vocabulary | TD | Contracts' recommended set | — |
 | P-07 | Output paths | TD | Dot paths, candidate IDs as keys | — |
-| P-08 | Version strings | TD | `transport_disruption-v1`, `clock-v1`, dataset from manifest | — |
+| P-08 | Version strings | TD; clock value **Approved** (2026-10-31) | `clock-v1` (approved); `transport_disruption-v1` and dataset from manifest remain TD defaults | — |
 | P-09 | Unmapped facts | TD | `mapping_status` | — |
 | P-10 | Keyword table | TD | JSON `{version, entries: [{phrase, type, subtype}]}` | — |
 | P-11 | Evidence on intake facts | Owner | Allow `evidence_ids`; no assumptions at intake | M6 |
@@ -1094,7 +1099,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | P-24 | Zero receipts | TD | Allowed (consistent with "non-negative", FR-CLK-02) | — |
 | P-25 | Supply-option compliance attributes | Owner | Per-rule attribute list in the rule pack and spec | **M5 (AC-03)** |
 | P-26 | Candidate IDs | TD | `profile_id` / `option_id`; uniqueness enforced | — |
-| P-27 | ID collation | TD | Unicode code point | — |
+| P-27 | ID collation | **Approved** (owner, 2026-10-31) | Unicode code point; never insertion order or locale collation | — |
 | P-28 | Rule-pack file | TD | JSON | — |
 | P-29 | Rule reason codes | TD | Small per-rule code + text; `insufficient_data` unchanged | — |
 | P-30 | Applicable rules | Owner | All nine for `gdp_cold_chain` | M5 |
@@ -1167,13 +1172,13 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 3. **Before M3 is finished:** P-23.
 4. **Before M5 is finished:** P-25 / C-05, C-03, C-09, P-30.
 5. **Before M6 is finished:** P-11, P-15, P-34, P-37, P-38, P-39, P-46, P-47, P-48.
-6. **Before M7 is finished:** C-02 / ADR-26, C-08, P-51. (C-01 / ADR-09 approved 2026-10-31.)
+6. **Before M7 is finished:** C-02 / ADR-26, P-51. (C-01 / ADR-09, C-08, and C-11 approved 2026-10-31.)
 7. **Before M8 is finished:** ADR-11 / P-31, P-33, ADR-23.
 8. **Before M9 is finished:** ADR-05/06/07, ADR-22 / P-41, ADR-31 / P-36, ADR-32.
 9. **Before M10 is finished:** ADR-15, ADR-16 / P-42, P-43, C-07, ADR-33.
 10. **Before M11 is finished:** ADR-12, ADR-13, ADR-14, ADR-18, ADR-24, ADR-34 (frontend implementation decisions).
 
-Items C-03, C-05, C-08, C-10, and P-41 need amendments to `CLAUDE.md` or the spec before the contracts can be finalized.
+Items C-03, C-05, C-10, and P-41 need amendments to `CLAUDE.md` or the spec before the contracts can be finalized.
 
 ---
 
@@ -1185,6 +1190,6 @@ Items C-03, C-05, C-08, C-10, and P-41 need amendments to `CLAUDE.md` or the spe
 | Calculations, golden values, ranking keys, GDP rules, state transitions | Referenced, not changed (§6, §8.4) |
 | Component boundaries | Orchestrator-only persistence and adapters; pure engines; analyzer composition only inside `run`; compliance and dossier called by the orchestrator (§3, §5) |
 | Contracts reused | All contract sections mapped (§4); no model redefined |
-| Pending and conflicts | All P-01 to P-51, C-01 to C-10, and ADR-01 to ADR-35 classified (§18); P-05 / C-06 explicitly approved in the source documents; C-10 remains a cross-cutting contract-completion gate; C-08 blocks trace-complete Clock outputs |
+| Pending and conflicts | All P-01 to P-51, C-01 to C-11, and ADR-01 to ADR-35 classified (§18); P-05 / C-06, C-01, C-08, C-11, and P-27 approved by the owner; C-10 remains a cross-cutting contract-completion gate |
 | SAP | No SAP dependency in the default build; access statuses from source documents only; G1 and G2 gated (§11, §16) |
 | Implementation status | Nothing implemented; no test executed |
