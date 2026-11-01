@@ -687,6 +687,7 @@ cd backend && uvicorn app.main:app --reload
 # Frontend
 cd frontend && npm install
 cd frontend && npm run dev
+cd frontend && npx vitest run
 ```
 
 ### Testing
@@ -754,7 +755,7 @@ Update this section only after the relevant tests pass.
 - [x] Decision Orchestrator (state machine, decision variant, approval, audit)
 - [x] Demo authentication
 - [x] API endpoints
-- [ ] Frontend
+- [x] Frontend
 
 **Should**
 

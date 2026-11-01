@@ -935,11 +935,11 @@ flowchart TB
 - **Variants and comparison:** variant tabs come from `GET /workspaces/{id}`. Compare calls `GET /workspaces/{id}/compare?variants=…` and renders the backend's comparison, without computing differences in the browser (FR-WS-07).
 - **Reset:** `POST …/reset` returns a new run, which is displayed like any other (FR-WS-06).
 
-### 10.4 State management (Pending Confirmation, ADR-12)
+### 10.4 State management (Approved, ADR-12)
 
 Recommended: React's built-in state (`useState`, `useReducer`, context) for the session token, current scenario and decision, workspace view, and in-flight request tracking. No additional state library at first, to avoid new frameworks without a concrete need (`CLAUDE.md` §1 rule 8). Alternatives such as a data-fetching cache library, Redux, or Zustand can be adopted later if complexity requires it.
 
-Navigation between screens: Recommended to use simple in-app view state first. A routing library is a pending choice (ADR-13). Since the token lives only in memory, reloading returns to the login screen in any case (FR-AUTH-05).
+Navigation between screens: Recommended to use simple in-app view state first. No routing library (ADR-13, approved 2026-11-01). Since the token lives only in memory, reloading returns to the login screen in any case (FR-AUTH-05).
 
 ### 10.5 Authority boundaries in the frontend
 
@@ -947,7 +947,7 @@ Navigation between screens: Recommended to use simple in-app view state first. A
 - Formatting rules come from the spec, for example "None in horizon", "Unbounded", "Unknown", and "inventory units (e.g., packs or pens)" (FR-UI-10).
 - Disabling Approve for non-compliant candidates or non-approvers is convenience only. The backend enforces it (FR-UI-11).
 - Basis, compliance, and estimate status are shown with text or icons, not color alone (FR-UI-16).
-- Chart rendering technology is a pending choice: hand-written SVG or a charting library (ADR-14).
+- Charts are hand-written SVG (ADR-14, approved 2026-11-01).
 
 ---
 
@@ -1058,7 +1058,7 @@ flowchart LR
 | Backend | `uvicorn app.main:app` from `backend/`, bound to `127.0.0.1` | Confirmed (`CLAUDE.md` §13; FR-AUTH-10) |
 | Worker count | One worker | Recommended (ADR-08) |
 | Frontend (development) | `npm run dev` (Vite dev server) | Confirmed (`CLAUDE.md` §13) |
-| Frontend (demo) | Either the Vite dev server, or a production build served as static files by FastAPI (no new dependency) | Pending (ADR-18) |
+| Frontend (demo) | The Vite dev server | Approved (ADR-18, 2026-11-01) |
 | Frontend to backend | JSON over HTTP; CORS allows only the configured frontend origin | Confirmed (FR-AUTH-10) |
 | Simulated dataset | Versioned files under `backend/app/data/simulated/`, loaded read-only at start-up by the Simulated Data Adapter | Location Confirmed (`CLAUDE.md` §11); file format Pending (ADR-10) |
 | Health check | `GET /health`: liveness, active adapter, analyzer IDs, dataset and model versions, LLM enabled flag, auth configured flag, no secrets | Confirmed (FR-API-19) |
@@ -1098,19 +1098,19 @@ Statuses: **Confirmed** (required by the source documents), **Recommended** (pro
 | ADR-09 | Dossier hash scope and canonical JSON | FR-DOS-07; spec §7.7 includes audit history and variant and run IDs; FR-WS-06, AC-15, AC-39 require reproducible versions | **ADR-09A:** UTF-8, recursively sorted keys, no insignificant whitespace, floats rejected, list order preserved. **ADR-09B:** hash sections 1–9 plus model and dataset versions; exclude run and variant IDs, timestamps, section 10, LLM narrative, and `dossier_version` itself (§7.6) | Hash everything (breaks reset equality and makes approval racy) | Correct reproducibility vs. a documented exclusion list | **Confirmed by the project owner, 2026-10-31** (resolves the source inconsistency and C-01) |
 | ADR-10 | Dataset and config file format | "Versioned config" (FR-CMP-01, FR-SEN-05); dataset location (`CLAUDE.md` §11) | JSON files with a version manifest; Pydantic validation on load | YAML (adds a dependency) | No new dependency vs. less comment-friendly | Recommended |
 | ADR-11 | Workspace ID | One workspace per scenario (spec §7.5); scenario and decision share an ID (spec §7.8) | Workspace ID equals scenario ID | Separate generated ID | Simpler URLs vs. less explicit | **Pending Confirmation** |
-| ADR-12 | Frontend state management | Not specified | React built-in state and context | Data-fetching cache library, Redux, Zustand | No new dependency vs. more manual request tracking | **Pending Confirmation** |
-| ADR-13 | Frontend navigation | Not specified | In-app view state | A routing library | No dependency vs. no deep links (token is in memory anyway) | **Pending Confirmation** |
-| ADR-14 | Chart rendering | FR-UI-09 | Hand-written SVG for the projection chart | A charting library | No dependency vs. more code | **Pending Confirmation** |
+| ADR-12 | Frontend state management | Not specified | React built-in state and context | Data-fetching cache library, Redux, Zustand | No new dependency vs. more manual request tracking | **Approved** (owner, 2026-11-01) |
+| ADR-13 | Frontend navigation | Not specified | In-app view state | A routing library | No dependency vs. no deep links (token is in memory anyway) | **Approved** (owner, 2026-11-01) |
+| ADR-14 | Chart rendering | FR-UI-09 | Hand-written SVG for the projection chart | A charting library | No dependency vs. more code | **Approved** (owner, 2026-11-01) |
 | ADR-15 | Error body and specific status codes | 422/409/401/403 specified in places; audit failure "returns an error"; EC-ORC-01 allows 403 **or** 422 | Default FastAPI 422 body; small consistent error body elsewhere; 500 for audit or internal failure; pick one code for non-compliant approval | Problem-details style | Consistency vs. none | **Approved** (owner, 2026-11-01) |
 | ADR-16 | Unknown IDs | Not specified | 404 | 422 | Conventional vs. none | **Approved** (owner, 2026-11-01) |
 | ADR-17 | Sync vs. async handlers | Not specified | Synchronous handlers (FastAPI thread pool) with thread locks, since the work is short, CPU-bound, and uses blocking `sqlite3` | Async handlers with async locks and an async database driver (new dependency) | Simplicity vs. throughput (not needed) | **Approved** (owner, 2026-11-01) |
-| ADR-18 | Serving the frontend for the demo | Not specified | Static build served by FastAPI, or the Vite dev server | Separate web server | No new infrastructure either way | **Pending Confirmation** |
+| ADR-18 | Serving the frontend for the demo | Not specified | Static build served by FastAPI, or the Vite dev server | Separate web server | No new infrastructure either way | **Approved** (owner, 2026-11-01) |
 | ADR-19 | Where FR-TTC-05 table validation lives | FR-TTC-05 phrases a pure engine requirement as "returns HTTP 422" | Validation in workspace edit validation against dataset tables, mapped to 422 by the API; the TTCE stays pure and reports "not modelled" for missing entries | Validate inside the TTCE | Engine purity vs. none | Recommended |
 | ADR-20 | Listing scenarios or decisions | No list endpoint in spec §10.15 | None added; the frontend keeps IDs created in the session | Add `GET /scenarios` | Spec fidelity vs. usability after navigation | **Approved** (owner, 2026-11-01) |
 | ADR-21 | Triggering optional LLM proposals and summaries | FR-LLM-06, FR-LLM-07 are Optional; no endpoint defined | Leave unbuilt until the LLM is verified; then define endpoints by spec update | Run during intake (conflicts with FR-LLM-05) | Avoids inventing endpoints | **Pending Confirmation** (gap) |
 | ADR-22 | Exit from pre-approval states if no valid run succeeds | Spec §7.8 has no transition from `DETECTED`…`COMPLIANCE_CHECKED` to `WITHDRAWN` or `REJECTED` | Ask for a spec decision; until then, the decision stays in its state and further edits can produce a valid run | Add a withdraw transition | Spec fidelity vs. stuck decisions | **Approved** (owner, 2026-11-01) |
 | ADR-23 | Evidence changes and non-decision variants | FR-EVD-07 covers only the decision variant | Other variants pick up the new basis at their next run; no automatic recalculation | Recalculate all affected variants | Fewer runs vs. temporarily stale non-decision variants | **Approved** (owner, 2026-11-01) |
-| ADR-24 | Frontend test tooling | "Frontend tests only where meaningful" (`CLAUDE.md` §11) | Vitest for logic such as request sequencing and formatting | None | One dev dependency vs. untested UI logic | **Pending Confirmation** |
+| ADR-24 | Frontend test tooling | "Frontend tests only where meaningful" (`CLAUDE.md` §11) | Vitest for logic such as request sequencing and formatting | None | One dev dependency vs. untested UI logic | **Approved** (owner, 2026-11-01) |
 | ADR-25 | ID generation | Not specified; determinism requires injected IDs | Opaque random IDs generated by the orchestrator through an injectable generator; excluded from determinism comparisons and the dossier hash | Sequential integers | Unpredictable IDs vs. none | Recommended. **Exception approved by the owner (2026-10-31, T-1 / TID-1):** trace IDs are derived from the output pointer (`rt-` plus 32 hex digits of its SHA-256), are deterministic, and are included in the dossier hash through claim references. **Second exception (owner, 2026-10-31):** claim IDs are `cl-` plus 32 hex digits of SHA-256 of `"{section}|{key}"`, deterministic for the same reason |
 | ADR-26 | Which runs carry a dossier | Spec §7.7 "every run of the decision variant" vs. FR-DOS-01 "in every run"; FR-WS-07 and FR-WS-14 need a dossier for every variant | Build and validate a dossier in every run | Only decision-variant runs | Consistent with FR-WS-07/14 vs. minor extra work | **Pending Confirmation** (source inconsistency) |
 | ADR-27 | Enforcing dependency rules | §5.2 | Code review plus a simple automated import test in pytest | Third-party import-linter tool | No new dependency vs. less expressive | Recommended |
@@ -1120,7 +1120,7 @@ Statuses: **Confirmed** (required by the source documents), **Recommended** (pro
 | ADR-31 | Storing evidence verification | Records immutable (FR-EVD-03) but verification changes status (FR-EVD-04) | Store verifications as separate append-only verification records; current status is derived | Mutate a status column | Strict immutability vs. one extra lookup | **Approved** (owner, 2026-11-01) |
 | ADR-32 | Who may change the decision variant | Not restricted in spec (FR-API-12, FR-AUTH-07) | Any authenticated role, audited | Approver only | Spec fidelity vs. tighter governance | **Approved** (owner, 2026-11-01) |
 | ADR-33 | Route module layout | `CLAUDE.md` §11: "main.py: FastAPI app and routes" | Keep routes in `main.py`; propose splitting into routers only if it grows | `app/api/` package | Layout fidelity vs. file size | **Approved** (owner, 2026-11-01) |
-| ADR-34 | Frontend API types | FR-API-20 response shapes | Hand-written TypeScript types mirroring Pydantic models | Generated from OpenAPI (dev tool) | No tooling vs. drift risk | **Pending Confirmation** |
+| ADR-34 | Frontend API types | FR-API-20 response shapes | Hand-written TypeScript types mirroring Pydantic models | Generated from OpenAPI (dev tool) | No tooling vs. drift risk | **Approved** (owner, 2026-11-01) |
 | ADR-35 | Additional environment variable names | Needed by FR-AUTH-10, FR-LLM-02, ADR-05 | Choose `TRACE_`-prefixed names when implementing; list in `.env.example` | — | — | **Pending Confirmation** |
 
 ---

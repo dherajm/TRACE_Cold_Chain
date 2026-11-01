@@ -33,7 +33,7 @@ Function and class names are proposals. The contracts allow interface names to c
 | Persistence | SQLite through Python's standard-library `sqlite3` | TD decision; architecture ADR-05 to ADR-07 remain **Recommended, pending owner approval** |
 | Backend tests | pytest; FastAPI `TestClient` (needs the `httpx2` test dependency; Starlette deprecates `httpx` for `TestClient`) | Confirmed (pytest); `httpx2` is a TD decision |
 | Frontend | React + TypeScript, built with Vite | Confirmed (`CLAUDE.md` §11) |
-| Frontend tests | Vitest for logic only | Owner approval (architecture ADR-24) |
+| Frontend tests | Vitest for logic only | Approved (owner, 2026-11-01; ADR-24) |
 | Source control | GitHub | Confirmed |
 | Optional | SAP Generative AI Hub client; SAP HANA Cloud client | Gated (§11); never installed by default |
 
@@ -726,7 +726,7 @@ frontend/src/
 | Concern | Design |
 |---------|--------|
 | Navigation | `App` holds `{view, scenarioId, decisionId, workspaceId}`. Views: login → intake → status → workspace (once `DETECTED`+) → dossier → audit. No deep links, and no scenario list (ADR-20 gap). |
-| State management | React `useState`/`useReducer` plus `SessionContext`. No state library (ADR-12, TD decision pending owner). |
+| State management | React `useState`/`useReducer` plus `SessionContext`. No state library (ADR-12, approved 2026-11-01). |
 | API client | `client.ts` maps the error body (§13.1) to `{status, code, field, message}`. A 401 clears the session and returns to login. |
 | Form validation | Client-side checks for required fields and integer formats, for usability only. The server's 422 field errors are shown inline. Schema forms are generated from `GET /analyzers` (FR-UI-03). |
 | Recalculation lifecycle | On control change: debounce (≤ 400 ms); mark outputs "recalculating"; PATCH; increment the per-variant counter; on response, apply only if it matches the latest counter; on 422/409, show the error, roll the control back to the stored value, and keep the last run as current (FR-WS-04, FR-WS-05, EC-WS-04). |
@@ -927,7 +927,7 @@ Expected values are written in the test code (`CLAUDE.md` §13: golden values ar
 | Authentication and authorization | EC-AUTH-01 to EC-AUTH-10; AC-09; AC-18 |
 | Performance | AC-44 (100 edits, p95 ≤ 500 ms), marked so it can be run on demand |
 
-### 14.4 Frontend tests (Vitest; ADR-24 pending)
+### 14.4 Frontend tests (Vitest; ADR-24 approved)
 
 Logic only:
 
@@ -964,7 +964,7 @@ cd frontend && npm run dev
 
 # 6. Tests
 cd backend && pytest                       # integration and genai_live markers skipped by default
-cd frontend && npx vitest run              # after ADR-24 approval
+cd frontend && npx vitest run              # logic tests (ADR-24)
 
 # 7. Offline prototype
 #    After steps 1–3, disconnect the network, keep TRACE_LLM_ENABLED=false,
@@ -1005,7 +1005,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | **M8 Simulation Workspace** | 8 | `workspace/` (`variants.py`, `edits.py`, `changes.py`, `compare.py`, `runs.py`), analyzer `controls.py`, `inputs.py`, `required_data.py`, `run.py`, `adapters/simulated.py`, `data/simulated/` | M2 to M7 | `regression/test_workspace.py`, `test_dataset_run.py`, `analyzers/` | AC-29, AC-31, AC-32, AC-35 to AC-39, AC-41, AC-42 | **Complete (2026-11-01)** except the Should items (replay FR-WS-08 / AC-40 / EC-WS-05, FR-WS-16), which are deferred. Owner decisions (owner, 2026-11-01): P-31, P-32, P-33, P-18, ADR-10, AC-29 `changed_outputs` semantics, excursions required with a route plan, current-plan exclusion refused (422), workspace inputs (`excluded_profile_ids`, `rate_overrides`, `quotes`). Persistence, locking, audit, and ADR-23 are M9. |
 | **M9 Orchestrator, persistence, audit, auth** | 9 | `orchestrator/` (incl. `persistence/`, `pipeline.py`, `codec.py`), `auth/`, `models/decision.py` | M1 to M8 | `tests/orchestrator/` | AC-04 to AC-09, AC-18, AC-23 (PENDING_APPROVAL part), AC-25, EC-DOS-03, EC-WS-07 | **Complete (2026-11-01).** Owner decisions approved: ADR-05/06/07 (SQLite, one transaction per use case, audit in the same database), ADR-08, ADR-22 / P-41, ADR-23, ADR-31 / P-36, ADR-32, P-44. P-43 and C-07 status codes are for M10; the HTTP API is M10. |
 | **M10 API** | 10 | `api/` (`routes.py`, `errors.py`, `views.py`), `main.py`, `orchestrator/factory.py` | M9 | `tests/api/`, `tests/unit/test_main.py` | Spec §15.1 to §15.5 through HTTP: AC-04 to AC-09, AC-18, AC-25, FR-API-19, FR-API-20, FR-AUTH-03 to FR-AUTH-10, EC-AUTH-10 | **Complete (2026-11-01, Phase 4 steps 23, 24, 26, 27).** Every Must row of §7.2; rows 25 (Optional), 27, 28 (Should) not built. Owner decisions approved: ADR-15 (error body), ADR-16 / P-42 (404), ADR-17 (sync handlers), ADR-20 (no list endpoint), ADR-33 (`app/api/` routers), P-15, P-37 (422), P-43 (409 / 422 / 422), C-07 (422). Statuses live in one table, `models/errors.py::ERROR_STATUS`. Step 26: the affected shipment's dataset record becomes simulated adapter facts (FR-SEN-13). |
-| **M11 Frontend** | 11 | `frontend/src/` | M10 | Vitest logic tests; `scripts/offline_smoke.md` | AC-12; FR-UI-01 to FR-UI-16 | **ADR-12, ADR-13, ADR-14, ADR-18, ADR-24, ADR-34** (owner confirmation). |
+| **M11 Frontend** | 11 | `frontend/src/` | M10 | Vitest logic tests; `scripts/offline_smoke.md` | AC-12; FR-UI-01 to FR-UI-16 | **Complete (2026-11-01, Phase 5 steps 28 to 34 with Phase 4 step 25).** Owner decisions approved: ADR-12 (built-in React state), ADR-13 (view state, no router), ADR-14 (hand-written SVG chart), ADR-18 (Vite dev server), ADR-24 (Vitest for logic), ADR-34 (hand-written types). Sample scenarios are data in `frontend/public/examples/` (AC-20). |
 | **M12 Should items** | 12 | `workspace/replay.py`, run list, comparison appendix | M10, M11 | AC-40, EC-WS-05 | FR-WS-08, FR-WS-16, FR-API-21, FR-UI-18 | — |
 | **G1 SAP Generative AI Hub (gated)** | 13 | `llm/` real client, optional requirements file | M10; the `CLAUDE.md` §10.2 gate | Mocked tests; one manual verification record | FR-LLM-*, EC-LLM-* | Verification evidence; ADR-21 / P-45 for proposals and summaries |
 | **G2 SAP HANA Cloud (gated)** | 14 | `adapters/hana.py`, optional requirements file | M9; the `CLAUDE.md` §10.3 gate | `integration`-marked tests | Read-only parity with the simulated adapter | Verification evidence; SAP source-precedence decision |
@@ -1164,19 +1164,19 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | ADR-09 | Canonical JSON and hash scope | **Confirmed by the owner** (ADR-09A, ADR-09B) | Approved | = C-01 | — |
 | ADR-10 | JSON config and data | **Approved** (owner, 2026-11-01) | TD | Adopted: `sim-network-v1` manifest and entity files | M8 batch 8B |
 | ADR-11 | Workspace ID | **Confirmed** (owner, 2026-11-01) | Owner | = P-31 | M8 |
-| ADR-12 | Frontend state | Pending Confirmation | Owner | Built-in React state | M11 |
-| ADR-13 | Navigation | Pending Confirmation | Owner | View state | M11 |
-| ADR-14 | Chart | Pending Confirmation | Owner | SVG | M11 |
+| ADR-12 | Frontend state | **Approved** (owner, 2026-11-01) | Owner | Built-in React state | M11 |
+| ADR-13 | Navigation | **Approved** (owner, 2026-11-01) | Owner | View state | M11 |
+| ADR-14 | Chart | **Approved** (owner, 2026-11-01) | Owner | SVG | M11 |
 | ADR-15 | Error body and codes | **Approved** (owner, 2026-11-01) | Owner | §13.1, §13.2 | M10 |
 | ADR-16 | Unknown IDs | **Approved** (owner, 2026-11-01) | Owner | 404 | M10 |
 | ADR-17 | Sync handlers | **Approved** (owner, 2026-11-01) | TD | Adopted | — |
-| ADR-18 | Serving frontend | Pending Confirmation | Owner | Vite dev server for the demo | M11 |
+| ADR-18 | Serving frontend | **Approved** (owner, 2026-11-01) | Owner | Vite dev server for the demo | M11 |
 | ADR-19 | FR-TTC-05 placement | Recommended | Owner (low risk) | = C-04 | — |
 | ADR-20 | List endpoint gap | **Approved** (owner, 2026-11-01) | Owner | No list endpoint in the MVP; the UI keeps session IDs | — |
 | ADR-21 | LLM triggers | Pending Confirmation (gap) | Deferred | = P-45 | G1 |
 | ADR-22 | Pre-approval exit | **Approved** (owner, 2026-11-01) | Owner | = P-41 | M9 |
 | ADR-23 | Evidence and non-decision variants | **Approved** (owner, 2026-11-01) | Owner | Recalculate on the next edit only | M8 |
-| ADR-24 | Frontend tests | Pending Confirmation | Owner | Vitest for logic tests (one dev dependency) | M11 |
+| ADR-24 | Frontend tests | **Approved** (owner, 2026-11-01) | Owner | Vitest for logic tests (one dev dependency) | M11 |
 | ADR-25 | ID generation | Recommended | TD | Injected generator (`uuid4` in production); exceptions: trace IDs (T-1) and claim IDs (owner decisions 2026-10-31), derived from content so the dossier hash is reproducible | — |
 | ADR-26 | Runs with dossiers | Pending Confirmation (source inconsistency) | Owner | = C-02 | M7 |
 | ADR-27 | Import rules | Recommended | TD | Adopted (§5.4) | — |
@@ -1186,7 +1186,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 | ADR-31 | Verification storage | **Approved** (owner, 2026-11-01) | Owner | = P-36 | M9 |
 | ADR-32 | Decision-variant permission | **Approved** (owner, 2026-11-01) | Owner | Any role, audited | M9 |
 | ADR-33 | Route layout | **Approved** (owner, 2026-11-01) | Owner | `app/api/` routers | M10 |
-| ADR-34 | Frontend types | Pending Confirmation | Owner | Hand-written TypeScript types | M11 |
+| ADR-34 | Frontend types | **Approved** (owner, 2026-11-01) | Owner | Hand-written TypeScript types | M11 |
 | ADR-35 | Env variable names | Pending Confirmation | Owner | §12.1 `TRACE_`-prefixed names | M1 |
 
 ### 18.4 Owner decision checklist, in milestone order
@@ -1200,7 +1200,7 @@ This follows `CLAUDE.md` §12 without reordering. Each milestone's definition of
 7. **Before M8 is finished:** ADR-11 / P-31, P-33, ADR-23.
 8. **Before M9 is finished:** ADR-05/06/07, ADR-22 / P-41, ADR-31 / P-36, ADR-32.
 9. **Before M10 is finished:** ADR-15, ADR-16 / P-42, P-43, C-07, ADR-33.
-10. **Before M11 is finished:** ADR-12, ADR-13, ADR-14, ADR-18, ADR-24, ADR-34 (frontend implementation decisions).
+10. **Before M11 is finished:** ADR-12, ADR-13, ADR-14, ADR-18, ADR-24, ADR-34 (frontend implementation decisions; approved 2026-11-01).
 
 Items C-03, C-05, and P-41 need amendments to `CLAUDE.md` or the spec before the contracts can be finalized.
 

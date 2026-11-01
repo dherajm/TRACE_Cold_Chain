@@ -97,6 +97,8 @@ Everything below is committed on this branch.
 
 **Phase 4 / M10 (complete 2026-11-01, branch `claude/trace-m10-api`):** `app/api/` (every Must endpoint of TD §7.2, thin handlers over the orchestrator, one error body and status table), `app/main.py` (lifespan start-up via `app/orchestrator/factory.py`, CORS), step 26 adapter facts for the affected shipment. Tests: `tests/api/test_api.py`, `tests/unit/test_main.py`. Approved: ADR-15, ADR-16 / P-42, ADR-17, ADR-20, ADR-33, P-15, P-37, P-43, C-07.
 
-## Your next task: Phase 5, the interface (CLAUDE.md step 11)
+**Phase 5 / M11 (complete 2026-11-01, branch `claude/trace-phase5-build-interface`, with Phase 4 step 25):** `frontend/src/api/` (typed client, endpoints, hand-written types), `session/` (token in React state only), `lib/` (formatting, latest-request guard, debounce, Approve-enablement rules), `components/` (basis labels, SIMULATED badge, Why panel, inventory SVG chart, recovery options, compliance matrix), `screens/` (login, intake, disruption status, workspace, dossier and approval, audit trail). Sample scenarios are data in `frontend/public/examples/`. Tests: 17 Vitest logic tests; manual checklist `scripts/offline_smoke.md`. Approved: ADR-12, ADR-13, ADR-14, ADR-18, ADR-24, ADR-34.
 
-Present the frontend plan (TD §10; spec §10.16 FR-UI) with recommended answers to its open decisions, and build only after the owner approves. Phase 4 step 25 (connect the frontend to the API) is done with it.
+## Your next task: Phase 6 (as the owner directs)
+
+Ask the owner which roadmap step comes next, present its plan with recommended answers to its open decisions, and build only after approval.

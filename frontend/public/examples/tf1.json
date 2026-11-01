@@ -1,0 +1,72 @@
+{
+  "scenario_id": "demo-tf1-1",
+  "declared_type": "transport_disruption",
+  "declared_subtype": "route_disruption",
+  "structured_facts": {
+    "product_id": {
+      "value": "P-1",
+      "unit": null
+    },
+    "regulatory_profile": {
+      "value": "gdp_cold_chain",
+      "unit": null
+    },
+    "affected_shipment_id": {
+      "value": "SHIP-TF1",
+      "unit": null
+    },
+    "current_node": {
+      "value": "ORIGIN",
+      "unit": null
+    },
+    "destination_node": {
+      "value": "DEST",
+      "unit": null
+    },
+    "ready_day": {
+      "value": 1,
+      "unit": "day"
+    },
+    "current_route_profile_id": {
+      "value": "ALT-SUEZ",
+      "unit": null
+    },
+    "opening_inventory": {
+      "value": 6000,
+      "unit": "inventory_units"
+    },
+    "daily_demand": {
+      "value": 500,
+      "unit": "inventory_units_per_day"
+    },
+    "safety_stock": {
+      "value": 1000,
+      "unit": "inventory_units"
+    },
+    "scheduled_receipts": {
+      "value": [],
+      "unit": "inventory_units"
+    },
+    "season": {
+      "value": "spring_autumn",
+      "unit": null
+    },
+    "disruptions": {
+      "value": [
+        {
+          "disruption_id": "DIS-RED-SEA",
+          "kind": "closure",
+          "element_id": "SEG-RED-SEA",
+          "start_day": 1,
+          "duration_days": 14
+        }
+      ],
+      "unit": null
+    },
+    "temperature_excursions": {
+      "value": [],
+      "unit": null
+    }
+  },
+  "description": "Red Sea closure delays the current ocean route; compare the transport alternatives."
+}
