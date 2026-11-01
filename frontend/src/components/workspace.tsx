@@ -25,6 +25,13 @@ export function InventoryChart({ impact, safetyStock }: { impact: InventoryImpac
   const top = Math.max(...rows.map((r) => r.end_of_day_inventory + r.demand_met), safetyStock ?? 0, 1);
   const x = (i: number) => pad + (i * (width - 2 * pad)) / Math.max(rows.length - 1, 1);
   const y = (v: number) => height - pad - (v * (height - 2 * pad)) / top;
+  const breachIndex = impact.breach_day.value === null ? -1 : rows.findIndex((row) => row.day === impact.breach_day.value);
+  const stockoutIndex = impact.stockout_day.value === null ? -1 : rows.findIndex((row) => row.day === impact.stockout_day.value);
+  const labelBox = (index: number, text: string) => {
+    const boxWidth = Math.min(width - 2 * pad, text.length * 5.7 + 12);
+    const left = Math.max(pad, Math.min(width - pad - boxWidth, x(index) - boxWidth / 2));
+    return { left, width: boxWidth };
+  };
   const path = rows.map((r, i) => `${i ? "L" : "M"}${x(i)},${y(r.end_of_day_inventory)}`).join(" ");
   return (
     <svg viewBox={`0 0 ${width} ${height}`} className="chart" role="img" aria-label="Projected end-of-day inventory">
@@ -37,6 +44,34 @@ export function InventoryChart({ impact, safetyStock }: { impact: InventoryImpac
         </>
       ) : null}
       <path d={path} className="inventory" />
+      {breachIndex >= 0 ? (
+        <g className="chart-marker chart-marker-breach">
+          <line x1={x(breachIndex)} x2={x(breachIndex)} y1={pad + 4} y2={height - pad} />
+          <circle cx={x(breachIndex)} cy={y(rows[breachIndex].end_of_day_inventory)} r={5} />
+          {(() => {
+            const text = `Safety-stock breach · Day ${rows[breachIndex].day}`;
+            const box = labelBox(breachIndex, text);
+            return <g className="chart-event-label">
+              <rect x={box.left} y={pad + 2} width={box.width} height={17} rx={4} />
+              <text x={box.left + 6} y={pad + 14}>{text}</text>
+            </g>;
+          })()}
+        </g>
+      ) : null}
+      {stockoutIndex >= 0 ? (
+        <g className="chart-marker chart-marker-stockout">
+          <line x1={x(stockoutIndex)} x2={x(stockoutIndex)} y1={pad + 4} y2={height - pad} />
+          <circle cx={x(stockoutIndex)} cy={y(rows[stockoutIndex].end_of_day_inventory)} r={5} />
+          {(() => {
+            const text = `Stock-out · Day ${rows[stockoutIndex].day}`;
+            const box = labelBox(stockoutIndex, text);
+            return <g className="chart-event-label">
+              <rect x={box.left} y={pad + 22} width={box.width} height={17} rx={4} />
+              <text x={box.left + 6} y={pad + 34}>{text}</text>
+            </g>;
+          })()}
+        </g>
+      ) : null}
       {rows.map((r, i) => (
         <g key={r.day}>
           <circle cx={x(i)} cy={y(r.end_of_day_inventory)} r={3} className={r.unmet_demand > 0 ? "unmet" : "dot"}>
@@ -54,11 +89,20 @@ export function InventoryRisk({ run, safetyStock, onWhy }: { run: Run; safetySto
   const out = run.outputs.analyzer_output;
   const impact = out.baseline_impact;
   return (
-    <Card title="Inventory risk (no action)">
+    <Card title="Disruption impact & inventory risk">
       <div className={changedFor(run, "/analyzer_output/baseline") ? "changed" : ""}>
-        <p>Current-plan arrival: <Value value={out.baseline_arrival} onWhy={onWhy} /></p>
+        <p className="risk-summary">Current plan <span className="summary-separator">·</span> expected arrival <strong><Value value={out.baseline_arrival} onWhy={onWhy} /></strong></p>
         {known(impact) ? (
           <>
+            <div className="metric-strip">
+              <div className="metric-tile metric-neutral"><span>Days of cover</span><strong><Value value={impact.days_of_cover} onWhy={onWhy} duration /></strong></div>
+              <div className={impact.stockout_day.value !== null ? "metric-tile metric-risk" : impact.stockout_day.null_meaning === "does_not_occur" ? "metric-tile metric-good" : "metric-tile metric-neutral"}>
+                <span>Stock-out</span><strong><Value value={impact.stockout_day} onWhy={onWhy} /></strong>
+              </div>
+              <div className={impact.total_unmet_demand.value !== null ? impact.total_unmet_demand.value > 0 ? "metric-tile metric-risk" : "metric-tile metric-good" : "metric-tile metric-neutral"}>
+                <span>Unmet demand</span><strong><Value value={impact.total_unmet_demand} onWhy={onWhy} /></strong>
+              </div>
+            </div>
             <InventoryChart impact={impact} safetyStock={safetyStock} />
             <dl className="metrics">
               <dt>Days of cover</dt><dd><Value value={impact.days_of_cover} onWhy={onWhy} duration /></dd>
@@ -87,9 +131,43 @@ export function RecoveryOptions({ run, onWhy }: { run: Run; onWhy: Why }) {
     (a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || a.candidate_id.localeCompare(b.candidate_id));
   const alternatives = out.transport_estimates?.alternatives ?? {};
   const recommended = run.outputs.recommended_candidate_id;
+  const recommendedOption = candidates.find((candidate) => candidate.candidate_id === recommended);
+  const recommendedCompliance = recommended ? run.outputs.compliance_results[recommended] : undefined;
+  const unavailableGroups = Object.values(out.transport_estimates?.unavailable_modes ?? {}).reduce((groups, mode) => {
+    const reason = mode.reason.replace(/^Not available:\s*/i, "").trim();
+    const key = reason.toLowerCase();
+    const group = groups.find((item) => item.key === key);
+    if (group) group.modes.push(mode.mode_class);
+    else groups.push({ key, reason, modes: [mode.mode_class] });
+    return groups;
+  }, [] as { key: string; reason: string; modes: string[] }[]);
+  const sectionReason = out.transport_section_note?.replace(/^Not available:\s*/i, "").trim().toLowerCase();
+  const sectionModes = sectionReason ? unavailableGroups.filter((group) => group.key === sectionReason) : [];
+  const distinctUnavailable = unavailableGroups.filter((group) => !sectionModes.includes(group));
   return (
     <Card title="Recovery options">
-      {out.transport_section_note ? <p className="muted">{out.transport_section_note}</p> : null}
+      {recommendedOption ? (
+        <div className="recommendation-callout">
+          <div className="recommendation-heading">
+            <span className="eyebrow">RECOMMENDED RESPONSE</span>
+            <strong>{recommendedOption.candidate_id}</strong>
+            <span className="recommendation-rank">Rank {recommendedOption.rank ?? "—"}</span>
+          </div>
+          <div className="recommendation-reasoning">
+            <span className="reasoning-label">Decision basis</span>
+            <div className="reasoning-metrics">
+              <span>Arrival <strong><Value value={recommendedOption.arrival_day} onWhy={onWhy} /></strong></span>
+              <span>Unmet demand <strong><Value value={recommendedOption.resulting_total_unmet_demand} onWhy={onWhy} /></strong></span>
+              <span>Compliance <strong>{recommendedCompliance ? <span className={recommendedCompliance.compliant ? "compliance-pill compliant" : "compliance-pill noncompliant"}>
+                {recommendedCompliance.compliant ? "Compliant" : "Not compliant"}</span> : <span className="muted">—</span>}</strong></span>
+              <span>Cost <strong><Value value={recommendedOption.cost} onWhy={onWhy} /></strong></span>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {out.transport_section_note ? <p className="availability-note">{out.transport_section_note}
+        {sectionModes.length ? <span> · Affected modes: {sectionModes.flatMap((group) => group.modes).join(", ")}</span> : null}
+      </p> : null}
       {out.recovery.cost_comparability?.note ? <p className="warning">{out.recovery.cost_comparability.note}</p> : null}
       {candidates.length === 0 ? <p className="warning">No candidates were provided, so there is no recommendation.</p> : (
         <table>
@@ -115,15 +193,16 @@ export function RecoveryOptions({ run, onWhy }: { run: Run; onWhy: Why }) {
                   <td><Value value={c.resulting_total_unmet_demand} onWhy={onWhy} /></td>
                   <td>{formatValue(c.resulting_stockout_day)}</td>
                   <td><Value value={c.cost} onWhy={onWhy} /></td>
-                  <td>{compliance ? (compliance.compliant ? "compliant" : "not compliant") : "—"}</td>
+                  <td>{compliance ? <span className={compliance.compliant ? "compliance-pill compliant" : "compliance-pill noncompliant"}>
+                    {compliance.compliant ? "Compliant" : "Not compliant"}</span> : <span className="muted">—</span>}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
       )}
-      {Object.values(out.transport_estimates?.unavailable_modes ?? {}).map((m) => (
-        <p key={m.mode_class} className="muted small">{m.mode_class}: {m.reason}</p>
+      {distinctUnavailable.map((group) => (
+        <p key={group.key} className="availability-note">{group.modes.join(", ")}: {group.reason}</p>
       ))}
     </Card>
   );
@@ -151,7 +230,8 @@ export function ComplianceResults({ run }: { run: Run }) {
                 const text = rule.passed ? "pass" : rule.reason.startsWith("insufficient_data") ? "data?" : "fail";
                 return <td key={r} className={rule.passed ? "pass" : "fail"} title={rule.reason}>{text}</td>;
               })}
-              <td>{result.compliant ? "compliant" : "not compliant"}</td>
+              <td><span className={result.compliant ? "compliance-pill compliant" : "compliance-pill noncompliant"}>
+                {result.compliant ? "Compliant" : "Not compliant"}</span></td>
             </tr>
           ))}
         </tbody>

@@ -4,17 +4,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { ComparisonView, EvaluatedControl, InputSchemaField, Run, TraceEntry, WorkspaceView } from "../api/types";
+import type { ComparisonView, EvaluatedControl, InputSchemaField, Run, ScenarioView, TraceEntry, WorkspaceView } from "../api/types";
 import { Card, ErrorBanner, Loading, WhyPanel } from "../components/common";
 import { ComplianceResults, InventoryRisk, RecoveryOptions } from "../components/workspace";
 import { debounce } from "../lib/debounce";
-import { formatRaw } from "../lib/format";
+import { formatRaw, label } from "../lib/format";
 import { LatestRequest } from "../lib/latestRequest";
 import { useSession } from "../session/SessionContext";
 
 export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: string; onDossier: () => void }) {
   const { api } = useSession();
   const [workspace, setWorkspace] = useState<WorkspaceView | null>(null);
+  const [scenarioName, setScenarioName] = useState<string | null>(null);
   const [schema, setSchema] = useState<InputSchemaField[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [runs, setRuns] = useState<Record<string, Run>>({});
@@ -39,6 +40,10 @@ export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: strin
   useEffect(() => {
     load().catch(setError);
     api.analyzers().then((list) => setSchema(list[0]?.input_schema ?? [])).catch(setError);
+    api.getScenario(workspaceId).then((scenario: ScenarioView) => {
+      const name = scenario.scenario_subtype ?? scenario.scenario_type;
+      setScenarioName(name ? label(name).replace(/\b\w/g, (character) => character.toUpperCase()) : null);
+    }).catch(() => setScenarioName(null));
   }, [api, load]);
 
   const run = selected ? runs[selected] : undefined;
@@ -87,15 +92,43 @@ export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: strin
   const facts = run?.effective_input_snapshot.facts ?? [];
   const safety = facts.find((f) => f.name === "safety_stock")?.value;
   const isDecision = selected === workspace.workspace.decision_variant_id;
+  const selectedName = variant?.name ?? "Select a variant";
+  const variantState = variant?.is_baseline ? (isDecision ? "Decision baseline" : "Baseline")
+    : isDecision ? "Decision variant" : "What-if variant";
 
   return (
     <div className="workspace">
-      <Card title="Variants" actions={<button type="button" onClick={onDossier}>Decision dossier</button>}>
+      <section className="workspace-heading">
+        <div>
+          <p className="eyebrow">DECISION SUPPORT · WORKSPACE</p>
+          <h1>{scenarioName ?? "Disruption response"}</h1>
+          <p className="workspace-subtitle">Explore recovery scenarios, understand inventory exposure, and review the evidence behind each outcome.</p>
+        </div>
+        <div className="workspace-context">
+          <span className="context-label">ACTIVE VARIANT</span>
+          <strong>{selectedName}</strong>
+          <span className={`status-pill ${variant?.is_baseline ? "status-baseline" : isDecision ? "status-decision" : "status-variant"}`}>
+            {variantState}
+          </span>
+          <span className="scenario-id">Scenario ID · {workspaceId}</span>
+        </div>
+      </section>
+      <Card title="Scenario variants" actions={<button type="button" onClick={onDossier}>Decision dossier</button>}>
         <div className="tabs">
           {workspace.variants.map((v) => (
-            <button key={v.variant_id} type="button" className={v.variant_id === selected ? "tab active" : "tab"}
+            <button key={v.variant_id} type="button" className={[
+              "tab", v.variant_id === selected ? "active" : "", v.is_baseline ? "variant-tab-baseline" : "",
+            ].filter(Boolean).join(" ")}
                     onClick={() => selectVariant(v.variant_id)}>
-              {v.name}{v.variant_id === workspace.workspace.decision_variant_id ? " ★" : ""}{v.is_baseline ? " (baseline)" : ""}
+              <span className="variant-tab-content">
+                <span className="variant-tab-title">{v.is_baseline ? "Baseline" : v.name}</span>
+                <span className={`variant-state-badge ${v.is_baseline ? "baseline-state-badge" : "whatif-state-badge"}`}>
+                  {v.is_baseline ? "Decision baseline" : "What-if variant"}
+                </span>
+                <span className="variant-tab-description">
+                  {v.is_baseline ? "Original scenario · immutable reference" : "Modified assumptions · comparison only"}
+                </span>
+              </span>
             </button>
           ))}
           <button type="button" className="secondary" disabled={!selected || workspace.variants.length >= 10}
@@ -121,22 +154,34 @@ export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: strin
 
       <div className="grid two">
         {/* Re-created per variant and run, so every field shows the inputs of the run on screen. */}
-        <Controls key={`${selected}:${run?.run_id ?? "none"}`} controls={workspace.controls} facts={facts}
-                  locked={!!variant?.is_baseline} onApply={apply} />
+        <div className="workspace-controls">
+          <div className="section-intro">
+            <p className="eyebrow">SCENARIO DESIGN</p>
+            <h2>Adjust operating assumptions</h2>
+            <p>Changes recalculate the impact and recovery options for <strong>{selectedName}</strong>.</p>
+          </div>
+          <Controls key={`${selected}:${run?.run_id ?? "none"}`} controls={workspace.controls} facts={facts}
+                    locked={!!variant?.is_baseline} onApply={apply} />
+        </div>
         <div className="stack">
+          <div className="results-heading">
+            <div><p className="eyebrow">IMPACT & RESPONSE</p><h2>Decision overview</h2></div>
+            <span className="active-variant">{selectedName}</span>
+          </div>
           {pending ? <Loading what="outputs" /> : null}
           {!run ? <p className="muted">Edit or reset this variant to run it.</p> : (
             <div className={pending ? "stale" : ""}>
+              <RecoveryOptions run={run} onWhy={(id) => setWhy(run.trace.find((t) => t.trace_id === id) ?? null)} />
               <InventoryRisk run={run} safetyStock={typeof safety === "number" ? safety : null}
                              onWhy={(id) => setWhy(run.trace.find((t) => t.trace_id === id) ?? null)} />
-              <RecoveryOptions run={run} onWhy={(id) => setWhy(run.trace.find((t) => t.trace_id === id) ?? null)} />
               <ComplianceResults run={run} />
             </div>
           )}
         </div>
       </div>
 
-      <Card title="Compare variants">
+      <Card title="Baseline and variant comparison">
+        <p className="muted small comparison-guidance">Select 2–4 variants to compare how changes affect arrival, service risk, compliance, and recommendation.</p>
         <div className="row">
           {workspace.variants.map((v) => (
             <label key={v.variant_id} className="check">
@@ -148,7 +193,7 @@ export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: strin
           <button type="button" disabled={compareIds.length < 2 || compareIds.length > 4}
                   onClick={() => api.compare(workspaceId, compareIds).then(setComparison).catch(setError)}>Compare</button>
         </div>
-        {comparison ? <Comparison view={comparison} names={Object.fromEntries(workspace.variants.map((v) => [v.variant_id, v.name]))} /> : null}
+        {comparison ? <div className="comparison-results"><Comparison view={comparison} names={Object.fromEntries(workspace.variants.map((v) => [v.variant_id, v.name]))} /></div> : null}
       </Card>
       <WhyPanel entry={why} onClose={() => setWhy(null)} />
     </div>

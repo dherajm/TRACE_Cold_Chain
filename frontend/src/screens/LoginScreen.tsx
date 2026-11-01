@@ -28,17 +28,25 @@ export function LoginScreen() {
   }
 
   return (
-    <main className="login">
-      <h1>TRACE</h1>
-      <p className="muted">Transport disruption decisions with traceable evidence and human approval.</p>
-      <form onSubmit={submit} className="card">
-        <label>User ID <input value={userId} onChange={(e) => setUserId(e.target.value)} autoComplete="username" required /></label>
-        <label>Password <input type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-                               autoComplete="current-password" required /></label>
-        <button type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
-        <ErrorBanner error={error} />
-      </form>
-      <p className="disclaimer">Demo authentication — not production security.</p>
+    <main className="login login-page">
+      <section className="login-story">
+        <div className="login-brand"><span className="brand-mark">T</span><span>TRACE</span></div>
+        <p className="eyebrow">COLD-CHAIN DECISION SUPPORT</p>
+        <h1>Make the next move with confidence.</h1>
+        <p className="login-description">Explore disruption impact, compare recovery options, and review traceable evidence before a human decision.</p>
+        <div className="login-capabilities"><span>Impact visibility</span><span>Recovery comparison</span><span>Human approval</span></div>
+      </section>
+      <section className="login-access">
+        <form onSubmit={submit} className="card login-form">
+          <div><h2>Welcome to TRACE</h2><p className="muted small">Sign in to open the demonstration workspace.</p></div>
+          <label>User ID <input value={userId} onChange={(e) => setUserId(e.target.value)} autoComplete="username" required /></label>
+          <label>Password <input type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+                                 autoComplete="current-password" required /></label>
+          <button type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+          <ErrorBanner error={error} />
+        </form>
+        <p className="disclaimer">Demo authentication — not production security.</p>
+      </section>
     </main>
   );
 }

@@ -13,26 +13,36 @@ export function AuditScreen({ decisionId }: { decisionId: string }) {
   useEffect(() => { api.audit(decisionId).then(setEntries).catch(setError); }, [api, decisionId]);
 
   return (
-    <Card title={`Audit trail: ${decisionId}`}>
+    <div className="audit-screen">
+      <header className="dossier-heading audit-heading">
+        <div><p className="eyebrow">DECISION RECORD · HISTORY</p><h1>Audit history</h1>
+          <p className="muted">Append-only event history for decision <code>{decisionId}</code>. Entries cannot be changed or deleted.</p></div>
+      </header>
+      <Card title="Recorded events">
       <ErrorBanner error={error} />
-      <p className="muted small">Append-only. Entries cannot be changed or deleted.</p>
-      <table>
-        <thead><tr><th>#</th><th>Time</th><th>Actor</th><th>Action</th><th>State</th><th>Run</th><th>Source</th><th>Summary</th></tr></thead>
+      <div className="audit-table-wrap">
+      <table className="audit-table">
+        <thead><tr><th>#</th><th>Time</th><th>Decision</th><th>Actor</th><th>Action</th><th>State</th><th>Variant</th><th>Run</th><th>Dossier version</th><th>Source</th><th>Summary</th></tr></thead>
         <tbody>
           {entries.map((e) => (
             <tr key={e.audit_id}>
-              <td>{e.audit_id}</td>
-              <td className="small">{e.timestamp.replace("T", " ").slice(0, 19)}</td>
+              <td><span className="audit-sequence">{e.audit_id}</span></td>
+              <td className="small audit-time">{e.timestamp.replace("T", " ").slice(0, 19)}</td>
+              <td className="small"><code>{e.decision_id ?? "—"}</code></td>
               <td>{e.actor}</td>
-              <td><code>{e.action}</code></td>
-              <td className="small">{e.previous_state || e.new_state ? `${e.previous_state ?? "—"} → ${e.new_state ?? "—"}` : ""}</td>
-              <td className="small">{e.run_id ? e.run_id.slice(0, 8) : ""}</td>
+              <td><code className="audit-action">{e.action}</code></td>
+              <td className="small">{e.previous_state || e.new_state ? <span className="audit-transition">{e.previous_state ?? "—"} <span aria-hidden="true">→</span> {e.new_state ?? "—"}</span> : ""}</td>
+              <td className="small"><code>{e.variant_id ?? "—"}</code></td>
+              <td className="small"><code>{e.run_id ?? "—"}</code></td>
+              <td className="small"><code>{e.dossier_version ?? "—"}</code></td>
               <td className="small">{e.source}</td>
               <td className="small clip">{[e.input_summary, e.output_summary].filter(Boolean).join(" · ")}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      </div>
     </Card>
+    </div>
   );
 }
