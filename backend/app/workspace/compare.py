@@ -26,7 +26,11 @@ def _candidate(run: Run, cid: str) -> CandidateComparison:
         arrival_day=raw["arrival_day"]["value"],
         transit_hours=None if estimate is None else estimate.model_dump(mode="json")["total_transit_hours"]["value"],
         cost=raw["cost"]["value"], compliant=None if compliance is None else compliance.compliant, rank=candidate.rank,
-        status=estimate.status.value if estimate is not None else ("evaluated" if candidate.evaluable else "not_evaluable"))
+        status=estimate.status.value if estimate is not None else ("evaluated" if candidate.evaluable else "not_evaluable"),
+        compliance_findings=[] if compliance is None else [
+            {"rule_id": rule_id, "passed": result.passed, "reason": result.reason}
+            for rule_id, result in sorted(compliance.rule_results.items())
+        ])
 
 
 def compare(runs: Sequence[Run]) -> ComparisonView | ContractError:

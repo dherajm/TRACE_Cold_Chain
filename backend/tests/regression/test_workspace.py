@@ -200,12 +200,20 @@ def test_ac_29_closure_edit_changes_exactly_suez_and_the_ranking() -> None:
 
 def test_ac_41_compare_v1_and_v2() -> None:
     s, v, run = v2()
-    view = compare([s.current(s.baseline_id), run])
+    baseline_run = s.current(s.baseline_id)
+    view = compare([baseline_run, run])
     assert not isinstance(view, ContractError)
     assert [d.input_name for d in view.input_differences] == ["disruptions"]
     suez = next(r for r in view.candidates if r.candidate_id == "ALT-SUEZ").by_variant
     assert (suez[s.baseline_id].arrival_day, suez[v].arrival_day) == (38, 34)
     assert (suez[s.baseline_id].rank, suez[v].rank) == (5, 4)
+    for variant_id, run_record in ((s.baseline_id, baseline_run), (v, run)):
+        actual = suez[variant_id].compliance_findings
+        expected = run_record.outputs.compliance_results["ALT-SUEZ"].rule_results
+        assert [(item.rule_id, item.passed, item.reason) for item in actual] == [
+            (rule_id, result.passed, result.reason) for rule_id, result in sorted(expected.items())
+        ]
+        assert len(actual) == 9
     assert view.recommendation[s.baseline_id] == view.recommendation[v] == "ALT-AIR"
     assert view.dossier_version[s.baseline_id] != view.dossier_version[v]
     assert isinstance(compare([run]), ContractError)

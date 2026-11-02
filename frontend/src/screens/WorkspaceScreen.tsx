@@ -6,10 +6,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ComparisonView, EvaluatedControl, InputSchemaField, Run, ScenarioView, TraceEntry, WorkspaceView } from "../api/types";
 import { Card, ErrorBanner, Loading, WhyPanel } from "../components/common";
+import { WorkspaceComparison } from "../components/WorkspaceComparison";
 import { ComplianceResults, InventoryRisk, RecoveryOptions } from "../components/workspace";
 import { debounce } from "../lib/debounce";
-import { formatRaw, label } from "../lib/format";
+import { label } from "../lib/format";
 import { LatestRequest } from "../lib/latestRequest";
+import { variantInputDescription } from "../lib/workspaceComparison";
 import { useSession } from "../session/SessionContext";
 
 export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: string; onDossier: () => void }) {
@@ -23,6 +25,7 @@ export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: strin
   const [error, setError] = useState<unknown>(null);
   const [why, setWhy] = useState<TraceEntry | null>(null);
   const [comparison, setComparison] = useState<ComparisonView | null>(null);
+  const [variantComparisons, setVariantComparisons] = useState<Record<string, ComparisonView | null>>({});
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const latest = useRef(new LatestRequest());
 
@@ -30,6 +33,17 @@ export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: strin
     const view = await api.workspace(workspaceId);
     setWorkspace(view);
     setSelected((current) => current ?? view.workspace.decision_variant_id);
+    setVariantComparisons({});
+    const pairComparisons = await Promise.all(view.variants
+      .filter((v) => !v.is_baseline)
+      .map(async (v) => {
+        try {
+          return [v.variant_id, await api.compare(workspaceId, [view.workspace.baseline_variant_id, v.variant_id])] as const;
+        } catch {
+          return [v.variant_id, null] as const;
+        }
+      }));
+    setVariantComparisons(Object.fromEntries(pairComparisons));
     const decision = await api.decision(workspaceId);
     if (decision.current_run_id) {
       const run = await api.run(decision.current_run_id);
@@ -54,6 +68,7 @@ export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: strin
     const stillLatest = latest.current.start(selected);
     setPending(true);
     setError(null);
+    setComparison(null);
     const units = Object.fromEntries(schema.map((f) => [f.name, f.unit]));
     api.editVariant(workspaceId, selected, edits.map((e) => ({
       input_name: e.input_name, value: e.value, unit: units[e.input_name] ?? null, as_assumption: false,
@@ -70,6 +85,7 @@ export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: strin
   async function act(action: () => Promise<Run | unknown>) {
     setError(null);
     setPending(true);
+    setComparison(null);
     try {
       const result = await action();
       if (result && typeof result === "object" && "run_id" in result) {
@@ -126,7 +142,7 @@ export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: strin
                   {v.is_baseline ? "Decision baseline" : "What-if variant"}
                 </span>
                 <span className="variant-tab-description">
-                  {v.is_baseline ? "Original scenario · immutable reference" : "Modified assumptions · comparison only"}
+                  {variantInputDescription(v.is_baseline, variantComparisons[v.variant_id])}
                 </span>
               </span>
             </button>
@@ -181,7 +197,7 @@ export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: strin
       </div>
 
       <Card title="Baseline and variant comparison">
-        <p className="muted small comparison-guidance">Select 2–4 variants to compare how changes affect arrival, service risk, compliance, and recommendation.</p>
+        <p className="muted small comparison-guidance">Select 2–4 variants. TRACE compares effective inputs, inventory exposure, candidate performance, compliance, and recommendation.</p>
         <div className="row">
           {workspace.variants.map((v) => (
             <label key={v.variant_id} className="check">
@@ -191,15 +207,22 @@ export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: strin
             </label>
           ))}
           <button type="button" disabled={compareIds.length < 2 || compareIds.length > 4}
-                  onClick={() => api.compare(workspaceId, compareIds).then(setComparison).catch(setError)}>Compare</button>
+                  onClick={() => {
+                    setError(null);
+                    setComparison(null);
+                    api.compare(workspaceId, compareIds).then(setComparison).catch(setError);
+                  }}>Compare</button>
         </div>
-        {comparison ? <div className="comparison-results"><Comparison view={comparison} names={Object.fromEntries(workspace.variants.map((v) => [v.variant_id, v.name]))} /></div> : null}
+        {comparison ? <div className="comparison-results"><WorkspaceComparison
+          view={comparison}
+          names={Object.fromEntries(workspace.variants.map((v) => [v.variant_id, v.name]))}
+          units={Object.fromEntries(schema.map((field) => [field.name, field.unit]))}
+        /></div> : null}
       </Card>
       <WhyPanel entry={why} onClose={() => setWhy(null)} />
     </div>
   );
 }
-
 function Controls({ controls, facts, locked, onApply }: {
   controls: EvaluatedControl[]; facts: { name: string; value: unknown }[]; locked: boolean;
   onApply: (edits: { input_name: string; value: unknown }[]) => void;
@@ -239,36 +262,5 @@ function Controls({ controls, facts, locked, onApply }: {
         </fieldset>
       ))}
     </Card>
-  );
-}
-
-function Comparison({ view, names }: { view: ComparisonView; names: Record<string, string> }) {
-  const ids = view.variant_ids;
-  return (
-    <>
-      <h3>Input differences</h3>
-      {view.input_differences.length === 0 ? <p className="muted">No input differs.</p> : (
-        <table><tbody>{view.input_differences.map((d) => (
-          <tr key={d.input_name}><td><code>{d.input_name}</code></td>{ids.map((id) => <td key={id} className="clip">{formatRaw(d.values_by_variant[id])}</td>)}</tr>
-        ))}</tbody></table>
-      )}
-      <h3>Candidates</h3>
-      <table>
-        <thead><tr><th>Candidate</th>{ids.map((id) => <th key={id}>{names[id] ?? id}</th>)}</tr></thead>
-        <tbody>
-          {view.candidates.map((row) => (
-            <tr key={row.candidate_id}>
-              <td>{row.candidate_id}</td>
-              {ids.map((id) => {
-                const c = row.by_variant[id];
-                return <td key={id}>{c ? `rank ${c.rank ?? "—"} · ${formatRaw(c.arrival_day, "day")} · ${c.compliant ? "compliant" : "not compliant"}` : "—"}</td>;
-              })}
-            </tr>
-          ))}
-          <tr><td>Recommendation</td>{ids.map((id) => <td key={id}>{view.recommendation[id] ?? "none"}</td>)}</tr>
-          <tr><td>Dossier version</td>{ids.map((id) => <td key={id}><code>{view.dossier_version[id]?.slice(0, 12)}</code></td>)}</tr>
-        </tbody>
-      </table>
-    </>
   );
 }

@@ -45,6 +45,9 @@ from app.interpreter.answers import _Answer, _apply_answers, _TypeConfirmation
 from app.interpreter.boundary import to_fact
 from app.interpreter.intake import _IntakeContext, _interpret, _InterpretResult
 from app.interpreter.keywords import _KeywordTable
+from app.llm.intake import (
+    IntakeInputError, IntakeInvalidOutput, IntakeProviderError, IntakeProviderUnavailable, extract_intake,
+)
 from app.models.audit import AuditEntry
 from app.models.common import Basis, Confirmation, DecisionState, ExtractionMethod, Id, Role, ScenarioType, Source, changed
 from app.models.compliance import RulePackConfig
@@ -304,6 +307,23 @@ class DecisionOrchestrator:
                                decision_id=None, actor=ctx.actor_id, action="scenario.input_rejected")
         with self.locks.hold(scenario.scenario_id):
             return self._route_and_store(ctx, scenario, digest, raw_shipment=shipment, new=True)
+
+    def extract_intake(self, token: str | None, description: str, *, enabled: bool, timeout: int) -> dict[str, Any]:
+        """Optional planner-only extraction; returned values remain proposals until normal intake submission."""
+        ctx = self._context(token)
+        if ctx.actor_role != Role.PLANNER:
+            raise self._refuse("FORBIDDEN", "only a planner may extract scenario facts", decision_id=None,
+                               actor=ctx.actor_id, action="intake.extraction_refused")
+        try:
+            return extract_intake(description, self.schemas, enabled=enabled, timeout=timeout)
+        except IntakeInvalidOutput as exc:
+            raise DomainError("LLM_INVALID_OUTPUT", str(exc)) from exc
+        except IntakeInputError as exc:
+            raise DomainError("FIELD_INVALID", str(exc), "description") from exc
+        except IntakeProviderError as exc:
+            raise DomainError("LLM_PROVIDER_ERROR", str(exc)) from exc
+        except IntakeProviderUnavailable as exc:
+            raise DomainError("LLM_UNAVAILABLE", str(exc)) from exc
 
     def _route_and_store(self, ctx: ExecutionContext, scenario: _Scenario, digest: str | None, *, raw_shipment: Any,
                          new: bool, previous_record: tuple[DecisionRecord, int] | None = None) -> DecisionRecord:

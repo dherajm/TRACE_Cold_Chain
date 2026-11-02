@@ -20,6 +20,8 @@ from app.api.views import (
     ClarificationsRequest,
     DecisionVariantRequest,
     EditRequest,
+    IntakeExtractionRequest,
+    IntakeExtractionResponse,
     LoginRequest,
     LoginResponse,
     MeResponse,
@@ -93,6 +95,14 @@ def me(token: str | None = Token, o: DecisionOrchestrator = Orchestrator) -> MeR
 
 
 # --- Scenarios, clarifications, evidence (rows 4 to 9) ----------------------------------------------------------------
+
+
+@router.post("/intake/extract", response_model=IntakeExtractionResponse)
+def extract_intake(body: IntakeExtractionRequest, request: Request, token: str | None = Token,
+                   o: DecisionOrchestrator = Orchestrator) -> IntakeExtractionResponse:
+    result = o.extract_intake(token, body.description, enabled=request.app.state.settings.llm_enabled,
+                              timeout=request.app.state.settings.llm_timeout_seconds)
+    return IntakeExtractionResponse(**result)
 
 
 @router.post("/scenarios", response_model=ScenarioView, status_code=201)

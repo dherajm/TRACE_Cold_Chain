@@ -6,11 +6,15 @@ the error body and status table (ADR-15, P-43, C-07, ADR-16 / P-42, P-15, P-33);
 """
 
 from collections.abc import Iterator
+from io import BytesIO
+import json
 from typing import Any
+from urllib.error import HTTPError
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.llm import intake as llm_intake
 from app.config import Settings
 from app.main import create_app
 from app.orchestrator.persistence import repositories as repo
@@ -58,6 +62,107 @@ def test_health_needs_no_session_and_holds_no_secrets(client: TestClient) -> Non
     assert body["dataset_version"] == "sim-network-v1" and body["versions"]["clock_conventions_version"] == "clock-v1"
     text = str(body)
     assert all(password not in text for password in TEST_PASSWORDS.values()) and "planner-1" not in text
+
+
+def test_disabled_extraction_fails_honestly_and_scenario_submission_remains_available(client: TestClient) -> None:
+    planner = auth(client, "planner-1")
+    error(client.post("/intake/extract", headers=planner, json={"description": "A shipment delay"}),
+          503, "LLM_UNAVAILABLE")
+    submitted = client.post("/scenarios", json=insulin_input(), headers=planner)
+    assert submitted.status_code == 201, submitted.text
+    assert submitted.json()["decision"]["decision_id"] == "scn-insulin"
+
+
+def test_invalid_model_output_and_unavailable_provider_have_distinct_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Reply:
+        def __init__(self, body: object) -> None:
+            self.body = json.dumps(body).encode()
+
+        def __enter__(self) -> "Reply":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return self.body
+
+    replies = [Reply({"data": [{"id": "local-model"}]}), Reply({"choices": [{"message": {"content": json.dumps({
+        "suggested_type": "route_disruption", "suggested_subtype": "port_disruption", "facts": [],
+    })}}]})]
+    monkeypatch.setattr(llm_intake, "urlopen", lambda *_args, **_kwargs: replies.pop(0))
+    orchestrator, _ = make()
+    with TestClient(create_app(Settings(cors_origin=ORIGIN, llm_enabled=True), orchestrator=orchestrator)) as enabled_client:
+        planner = auth(enabled_client, "planner-1")
+        error(enabled_client.post("/intake/extract", headers=planner, json={"description": "A port strike"}),
+              502, "LLM_INVALID_OUTPUT")
+
+        def provider_rejected(request: Any, **_kwargs: object) -> Reply:
+            if request.full_url.endswith("/models"):
+                return Reply({"data": [{"id": "local-model"}]})
+            raise HTTPError(request.full_url, 400, "Bad Request", None, BytesIO(b"private provider response"))
+
+        monkeypatch.setattr(llm_intake, "urlopen", provider_rejected)
+        provider_error = error(
+            enabled_client.post("/intake/extract", headers=planner, json={"description": "A port strike"}),
+            502, "LLM_PROVIDER_ERROR",
+        )
+        assert "HTTP 400" in provider_error["message"]
+        assert "private provider response" not in provider_error["message"]
+
+        def timeout(*_args: object, **_kwargs: object) -> None:
+            raise TimeoutError
+
+        monkeypatch.setattr(llm_intake, "urlopen", timeout)
+        error(enabled_client.post("/intake/extract", headers=planner, json={"description": "A port strike"}),
+              503, "LLM_UNAVAILABLE")
+
+
+def test_extraction_then_confirmed_scenario_submission_uses_existing_clarification_flow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Reply:
+        def __init__(self, body: object) -> None:
+            self.body = json.dumps(body).encode()
+
+        def __enter__(self) -> "Reply":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return self.body
+
+    output = {
+        "suggested_type": "transport_disruption", "suggested_subtype": "shipment_delay",
+        "facts": [{"field_name": "delay_days", "value": 2, "unit": "day", "source_text": "delayed by 2 days"}],
+    }
+    replies = [Reply({"data": [{"id": "test-model"}]}),
+               Reply({"choices": [{"message": {"content": json.dumps(output)}}]})]
+    monkeypatch.setattr(llm_intake, "urlopen", lambda *_args, **_kwargs: replies.pop(0))
+    orchestrator, _ = make()
+    with TestClient(create_app(Settings(cors_origin=ORIGIN, llm_enabled=True), orchestrator=orchestrator)) as enabled_client:
+        planner = auth(enabled_client, "planner-1")
+        extracted = enabled_client.post("/intake/extract", headers=planner,
+                                        json={"description": "The shipment is delayed by 2 days."})
+        assert extracted.status_code == 200, extracted.text
+        proposal = extracted.json()["facts"][0]
+        assert proposal["source_text"] == "delayed by 2 days"
+        submitted = enabled_client.post("/scenarios", headers=planner, json={
+            "scenario_id": "chat-e2e", "description": "The shipment is delayed by 2 days.",
+            "structured_facts": {"delay_days": {"value": proposal["value"], "unit": proposal["unit"]}},
+        })
+        assert submitted.status_code == 201, submitted.text
+        view = submitted.json()
+        assert view["decision"]["state"] == "NEEDS_CLARIFICATION"
+        assert any(question["target"] == "type_confirmation" for question in view["questions"])
+        clarified = enabled_client.post("/scenarios/chat-e2e/clarifications", headers=planner, json={
+            "type_confirmation": {"scenario_type": "transport_disruption", "subtype": "shipment_delay"},
+        })
+        assert clarified.status_code == 200, clarified.text
+        assert clarified.json()["decision"]["state"] == "NEEDS_CLARIFICATION"
+        assert clarified.json()["missing_inputs"]
 
 
 def test_login_me_logout(client: TestClient) -> None:

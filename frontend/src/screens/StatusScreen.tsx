@@ -110,16 +110,21 @@ export function StatusScreen({ scenarioId, onWorkspace }: { scenarioId: string; 
       </Card> : null}
 
       {view.missing_inputs.length || view.questions.length ? (
-        <Card title="Clarification needed">
+        <Card title="A few details to complete the picture">
+          <p className="clarification-guidance">Answer the follow-up prompts below. TRACE will validate each answer through the existing scenario workflow.</p>
           {view.missing_inputs.length ? (
-            <p>Missing: {view.missing_inputs.map((m) => <code key={m.input_name}>{m.input_name}</code>)}</p>
+            <div className="clarification-missing"><span>Still needed</span>
+              <ul>{view.missing_inputs.map((m) => <li key={m.input_name}><code>{m.input_name}</code></li>)}</ul>
+            </div>
           ) : null}
-          {typeQuestion ? <TypeQuestion question={typeQuestion} onAnswer={(t) =>
-            act(() => api.clarify(scenarioId, { type_confirmation: { scenario_type: t } }))} /> : null}
-          {view.questions.filter((q) => q.target !== "type_confirmation").map((q) => (
-            <AnswerForm key={q.question_id} question={q} onAnswer={(answer) =>
-              act(() => api.clarify(scenarioId, { answers: [answer] }))} />
-          ))}
+          <div className="guided-clarifications">
+            {typeQuestion ? <TypeQuestion question={typeQuestion} onAnswer={(t) =>
+              act(() => api.clarify(scenarioId, { type_confirmation: { scenario_type: t } }))} /> : null}
+            {view.questions.filter((q) => q.target !== "type_confirmation").map((q) => (
+              <AnswerForm key={q.question_id} question={q} onAnswer={(answer) =>
+                act(() => api.clarify(scenarioId, { answers: [answer] }))} />
+            ))}
+          </div>
         </Card>
       ) : null}
 
@@ -289,12 +294,12 @@ function isRecord(value: unknown): value is CandidateRecord {
 
 function TypeQuestion({ question, onAnswer }: { question: Question; onAnswer: (type: string) => void }) {
   return (
-    <div className="question">
-      <p>{question.prompt}</p>
+    <article className="question guided-question">
+      <p className="guided-question-prompt">{question.prompt}</p>
       <div className="row">{(question.options ?? []).map((option) => (
         <button key={option} className="secondary" type="button" onClick={() => onAnswer(option)}>{label(option)}</button>
       ))}</div>
-    </div>
+    </article>
   );
 }
 
@@ -311,17 +316,25 @@ function AnswerForm({ question, onAnswer }: { question: Question; onAnswer: (ans
   }
 
   return (
-    <div className="question">
-      <p>{question.prompt} <span className="muted small">{question.reason}</span></p>
-      <div className="row">
-        <select value={form} onChange={(e) => setForm(e.target.value)}>
+    <article className="question guided-question">
+      <p className="guided-question-prompt">{question.prompt} <span className="muted small">{question.reason}</span></p>
+      <div className="guided-answer-row">
+        <label>Answer format
+          <select value={form} onChange={(e) => setForm(e.target.value)}>
           {question.accepted_answer_forms.map((f) => <option key={f} value={f}>{f}</option>)}
-        </select>
-        {form !== "unknown" ? <input placeholder="value (JSON for groups)" value={value} onChange={(e) => setValue(e.target.value)} /> : null}
-        {form !== "unknown" ? <input placeholder="unit" value={unit} onChange={(e) => setUnit(e.target.value)} /> : null}
-        {form === "assumption" ? <input placeholder="rationale (required)" value={rationale} onChange={(e) => setRationale(e.target.value)} /> : null}
+          </select>
+        </label>
+        {form !== "unknown" ? <label>Answer value
+          <input placeholder="Value (JSON for groups)" value={value} onChange={(e) => setValue(e.target.value)} />
+        </label> : null}
+        {form !== "unknown" ? <label>Unit
+          <input placeholder="For example, day or inventory_units" value={unit} onChange={(e) => setUnit(e.target.value)} />
+        </label> : null}
+        {form === "assumption" ? <label className="rationale-control">Rationale
+          <input placeholder="Required when using an assumption" value={rationale} onChange={(e) => setRationale(e.target.value)} />
+        </label> : null}
         <button type="button" onClick={submit}>Answer</button>
       </div>
-    </div>
+    </article>
   );
 }

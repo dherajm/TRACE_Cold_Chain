@@ -11,6 +11,7 @@ import type {
   EvidenceRecord,
   Health,
   InputEdit,
+  IntakeExtraction,
   Role,
   Run,
   ScenarioView,
@@ -29,6 +30,7 @@ export function makeApi(options: ClientOptions) {
     analyzers: () => call<AnalyzerRegistration[]>("GET", "/analyzers"),
     network: () => call<Record<string, unknown>>("GET", "/datasets/network"),
     submitScenario: (input: unknown) => call<ScenarioView>("POST", "/scenarios", input),
+    extractIntake: (description: string) => call<IntakeExtraction>("POST", "/intake/extract", { description }),
     getScenario: (scenarioId: string) => call<ScenarioView>("GET", `/scenarios/${id(scenarioId)}`),
     clarify: (scenarioId: string, body: unknown) =>
       call<ScenarioView>("POST", `/scenarios/${id(scenarioId)}/clarifications`, body),

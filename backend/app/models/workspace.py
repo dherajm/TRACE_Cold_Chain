@@ -158,6 +158,14 @@ def run_source(outputs: RunOutputs) -> Source:
                              *(r.source for r in outputs.compliance_results.values())])
 
 
+class ComparisonComplianceFinding(ContractModel):
+    """One existing compliance rule result included for comparison explanation."""
+
+    rule_id: Key
+    passed: bool
+    reason: str
+
+
 class CandidateComparison(ContractModel):
     arrival_day: IntegerJsonValue
     transit_hours: IntegerJsonValue
@@ -165,6 +173,7 @@ class CandidateComparison(ContractModel):
     compliant: bool | None
     rank: int | None
     status: str
+    compliance_findings: list[ComparisonComplianceFinding] = Field(default_factory=list)
 
 
 class CandidateRow(ContractModel):
