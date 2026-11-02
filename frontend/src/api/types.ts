@@ -107,6 +107,19 @@ export interface ScenarioView {
   questions: Question[];
 }
 
+export interface ExtractedFactProposal {
+  field_name: string;
+  value: unknown;
+  unit: string | null;
+  source_text: string;
+}
+
+export interface IntakeExtraction {
+  facts: ExtractedFactProposal[];
+  suggested_type: string | null;
+  suggested_subtype: string | null;
+}
+
 export interface InputSchemaField {
   name: string;
   type: string;
@@ -359,9 +372,18 @@ export interface ComparisonView {
     candidate_id: string;
     by_variant: Record<
       string,
-      { arrival_day: unknown; transit_hours: unknown; cost: unknown; compliant: boolean | null; rank: number | null; status: string }
+      {
+        arrival_day: unknown;
+        transit_hours: unknown;
+        cost: unknown;
+        compliant: boolean | null;
+        rank: number | null;
+        status: string;
+        compliance_findings: RuleResult[];
+      }
     >;
   }[];
+  inventory_metrics: Record<string, Impact>;
   recommendation: Record<string, string | null>;
   dossier_version: Record<string, string>;
 }

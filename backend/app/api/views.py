@@ -53,6 +53,23 @@ class ScenarioView(ContractModel):
     questions: list[QuestionView]
 
 
+class IntakeExtractionRequest(ContractModel):
+    description: str
+
+
+class FactProposal(ContractModel):
+    field_name: str
+    value: Any
+    unit: str | None
+    source_text: str
+
+
+class IntakeExtractionResponse(ContractModel):
+    facts: list[FactProposal]
+    suggested_type: str | None
+    suggested_subtype: str | None
+
+
 class AnswerRequest(ContractModel):
     question_id: str
     form: str

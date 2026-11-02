@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.config import ENV_VAR_NAMES, ConfigError, Settings
 from app.main import app, create_app
 
-PATHS = {"/auth/demo-login", "/auth/logout", "/auth/me", "/scenarios", "/scenarios/{scenario_id}",
+PATHS = {"/auth/demo-login", "/auth/logout", "/auth/me", "/intake/extract", "/scenarios", "/scenarios/{scenario_id}",
          "/scenarios/{scenario_id}/clarifications", "/scenarios/{scenario_id}/evidence", "/evidence/{evidence_id}/verify",
          "/scenarios/{scenario_id}/withdraw", "/analyzers", "/datasets/network", "/workspaces/{workspace_id}",
          "/workspaces/{workspace_id}/variants", "/workspaces/{workspace_id}/variants/{variant_id}",

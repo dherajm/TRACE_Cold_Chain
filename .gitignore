@@ -221,6 +221,8 @@ __marimo__/
 
 # TRACE
 *.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 node_modules/
 .DS_Store
 # Local environment variants (Vite also reads .env.local, .env.development, ...); only the example is tracked
