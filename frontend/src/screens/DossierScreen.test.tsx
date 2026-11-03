@@ -147,7 +147,7 @@ describe("decision dossier presentation", () => {
   it("shows every rule for a higher-ranked non-compliant candidate and opens its failures", () => {
     const html = render("PENDING_APPROVAL");
     expect(html).toContain("FAST-1 rank: 1");
-    expect(html).toContain("Not compliant");
+    expect(html).toContain("Not eligible");
     expect(html).toContain("8/9 rules passed");
     expect(html).toContain("FAST-1 fails GDP-PARTNER-01: supplier SUPPLIER-X is not qualified");
     expect(html).toContain("FAST-1 passes GDP-TEMP-01: requirement satisfied");
@@ -160,11 +160,11 @@ describe("decision dossier presentation", () => {
     const html = render("PENDING_APPROVAL");
     expect(html).toContain("Affected Shipment ID");
     expect(html).toContain("SHIP-INS-1");
-    expect(html).toContain("USER-PROVIDED");
-    expect(html).toContain("VERIFIED EVIDENCE");
-    expect(html).toContain("DERIVED");
-    expect(html).toContain("SIMULATED");
-    expect(html).toContain("UNKNOWN");
+    expect(html).toContain("Provided");
+    expect(html).toContain("Verified");
+    expect(html).toContain("Derived");
+    expect(html).toContain("Prepared data");
+    expect(html).toContain("Not available");
     expect(html).toContain("Source · User Input");
     expect(html).toContain("Source · Simulated");
     expect(html).toContain("Technical details");
@@ -172,10 +172,10 @@ describe("decision dossier presentation", () => {
     expect(html).toContain("Detailed calculations, all impact metrics and provenance");
   });
 
-  it("makes missing and unknown cost information explicit without inventing a value", () => {
+  it("makes unavailable cost information explicit without inventing a value", () => {
     const html = render("PENDING_APPROVAL");
     expect(html).toContain("No cost estimate is available");
-    expect(html).toContain("REC-2 cost: Unknown");
+    expect(html).toContain("REC-2 cost: not available");
     expect(html).toContain("Not provided");
     expect(html).toContain("no cost estimate");
   });
@@ -185,13 +185,14 @@ describe("decision dossier presentation", () => {
     expect(approved).toContain("Approval recorded");
     expect(approved).toContain("audit entry #71");
     expect(approved).not.toContain("Approve decision");
-    expect(approved).toContain("Execute (simulated)");
+    expect(approved).toContain("Run sandbox execution");
 
     const executed = render("EXECUTED_SIMULATED");
-    expect(executed).toContain("Simulated execution recorded");
+    expect(executed).toContain("Sandbox execution recorded");
+    expect(executed).toContain("Approved · sandbox execution");
     expect(executed).toContain("approver-1");
     expect(executed).not.toContain("Approve decision");
-    expect(executed).not.toContain("Execute (simulated)");
+    expect(executed).not.toContain("Run sandbox execution");
   });
 
   it("keeps approval controls restricted to approvers and does not offer execution while pending", () => {
@@ -199,11 +200,11 @@ describe("decision dossier presentation", () => {
     expect(planner).toContain("An approver must review this decision");
     expect(planner).not.toContain("Approve decision");
     expect(planner).not.toContain("approval-comment");
-    expect(planner).not.toContain("Execute (simulated)");
+    expect(planner).not.toContain("Run sandbox execution");
 
     const pendingApprover = render("PENDING_APPROVAL", "approver");
     expect(pendingApprover).toContain("Approve decision");
-    expect(pendingApprover).not.toContain("Execute (simulated)");
-    expect(pendingApprover).toContain("Approval and simulated execution are separate recorded actions.");
+    expect(pendingApprover).not.toContain("Run sandbox execution");
+    expect(pendingApprover).toContain("Approval and sandbox execution are separate recorded actions.");
   });
 });

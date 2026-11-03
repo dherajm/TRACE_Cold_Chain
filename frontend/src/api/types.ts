@@ -353,6 +353,11 @@ export interface AuditEntry {
   run_id: string | null;
   dossier_version: string | null;
   source: Source;
+  rule_set_version: string | null;
+  analyzer_id: string | null;
+  analyzer_version: string | null;
+  authoritative: boolean | null;
+  model_name: string | null;
 }
 
 export interface EvidenceRecord {

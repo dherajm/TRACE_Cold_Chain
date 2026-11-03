@@ -1,5 +1,5 @@
 // Display formatting (Technical Design §10.1; FR-DOS-03, FR-UI-07). Never computes a result: it only renders
-// the server's values, null meanings, and "Unknown".
+// the server's values, null meanings, and missing-value basis.
 
 import type { Basis, Money, NullMeaning, TracedValue } from "../api/types";
 
@@ -12,13 +12,13 @@ export const NULL_MEANING_TEXT: Record<NullMeaning, string> = {
 };
 
 export const BASIS_TEXT: Record<Basis, string> = {
-  user_provided: "USER-PROVIDED",
-  verified_evidence: "VERIFIED EVIDENCE",
-  unverified_evidence: "UNVERIFIED EVIDENCE",
-  assumption: "ASSUMPTION",
-  simulated: "SIMULATED",
-  derived: "DERIVED",
-  unknown: "UNKNOWN",
+  user_provided: "Provided",
+  verified_evidence: "Verified",
+  unverified_evidence: "Needs verification",
+  assumption: "Assumption",
+  simulated: "Prepared data",
+  derived: "Derived",
+  unknown: "Not available",
 };
 
 const UNIT_TEXT: Record<string, string> = {
@@ -39,12 +39,12 @@ function isMoney(value: unknown): value is Money {
 }
 
 /**
- * A value as the dossier shows it: "Unknown" when unknown, its null meaning, or the value with its unit. The unit
+ * A value as the dossier shows it: "Not available" when unknown, its null meaning, or the value with its unit. The unit
  * `day` measures both day numbers ("Day 12") and counts of days ("10 days"); `duration` says which.
  */
 export function formatValue(traced: TracedValue | null | undefined, options: { duration?: boolean } = {}): string {
   if (!traced) return "—";
-  if (traced.basis === "unknown") return "Unknown";
+  if (traced.basis === "unknown") return "Not available";
   if (traced.value === null || traced.value === undefined) {
     return traced.null_meaning ? NULL_MEANING_TEXT[traced.null_meaning] : "—";
   }
@@ -59,7 +59,7 @@ export function formatValue(traced: TracedValue | null | undefined, options: { d
 
 export function formatRaw(value: unknown, unit?: string | null): string {
   if (value === null || value === undefined) return "—";
-  if (value === "unknown") return "Unknown";
+  if (value === "unknown") return "Not available";
   if (isMoney(value)) return formatMoney(value);
   if (unit === "day" && typeof value === "number") return `Day ${value}`;
   if (typeof value === "object") return JSON.stringify(value);
@@ -67,5 +67,6 @@ export function formatRaw(value: unknown, unit?: string | null): string {
 }
 
 export function label(id: string): string {
+  if (id.toLowerCase() === "executed_simulated") return "sandbox execution";
   return id.replace(/_/g, " ");
 }

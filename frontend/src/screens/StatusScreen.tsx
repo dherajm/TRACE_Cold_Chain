@@ -1,15 +1,14 @@
 // Disruption monitoring (Phase 5 batch 2; FR-UI-04 to FR-UI-06): the decision's state, the scenario facts with
 // their bases, missing inputs, clarification questions, the coverage outcome, evidence, and withdrawal.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
-import type { EvidenceRecord, Fact, Question, ScenarioView } from "../api/types";
+import type { AuditEntry, EvidenceRecord, Fact, Question, ScenarioView, Source } from "../api/types";
 import { BasisLabel, Card, ErrorBanner } from "../components/common";
 import { formatRaw, label } from "../lib/format";
+import { lifecycleStages } from "../lib/lifecycle";
 import { useSession } from "../session/SessionContext";
 
-const PIPELINE = ["RECEIVED", "DETECTED", "ASSESSED", "OPTIONS_GENERATED", "COMPLIANCE_CHECKED", "PENDING_APPROVAL",
-                  "APPROVED", "EXECUTED_SIMULATED"];
 const EVIDENCE_TEMPLATE = {
   source_type: "carrier_advisory", source_reference: "", locator: null, locator_unavailable_reason: "printed notice",
   published_at: null, observed_at: null, claims: [{ statement: "", field: null, value: null, unit: null }],
@@ -31,12 +30,18 @@ export function StatusScreen({ scenarioId, onWorkspace }: { scenarioId: string; 
   const { api } = useSession();
   const [view, setView] = useState<ScenarioView | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [auditError, setAuditError] = useState<unknown>(null);
   const [evidence, setEvidence] = useState<EvidenceRecord[]>([]);
   const [evidenceText, setEvidenceText] = useState(JSON.stringify(EVIDENCE_TEMPLATE, null, 2));
   const [reason, setReason] = useState("");
+  const [copiedId, setCopiedId] = useState(false);
 
   const load = useCallback(() => api.getScenario(scenarioId).then(setView).catch(setError), [api, scenarioId]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    api.audit(scenarioId).then(setAudit).catch(setAuditError);
+  }, [api, scenarioId]);
 
   async function act(action: () => Promise<unknown>) {
     setError(null);
@@ -48,12 +53,21 @@ export function StatusScreen({ scenarioId, onWorkspace }: { scenarioId: string; 
     }
   }
 
+  async function copyScenarioId() {
+    try {
+      await navigator.clipboard.writeText(scenarioId);
+      setCopiedId(true);
+    } catch {
+      setCopiedId(false);
+    }
+  }
+
   if (!view) return <><ErrorBanner error={error} /><p className="muted">Loading scenario…</p></>;
   const state = view.decision.state;
   const routed = view.decision.workspace_id !== null;
   const typeQuestion = view.questions.find((q) => q.target === "type_confirmation");
   const scenarioName = view.scenario_subtype ?? view.scenario_type;
-  const currentIndex = PIPELINE.indexOf(state);
+  const lifecycle = lifecycleStages(state, audit);
   const shipmentFacts = SHIPMENT_FIELDS.slice(0, 5).flatMap(([name, title]) => {
     const fact = view.facts.find((item) => item.name === name);
     return fact ? [{ fact, title }] : [];
@@ -70,31 +84,39 @@ export function StatusScreen({ scenarioId, onWorkspace }: { scenarioId: string; 
       <header className="disruption-heading">
         <div><p className="eyebrow">TRACE · DISRUPTION MONITORING</p>
           <h1>{scenarioName ? label(scenarioName).replace(/\b\w/g, (character) => character.toUpperCase()) : "Disruption scenario"}</h1>
-          <p className="scenario-metadata">Scenario ID <code>{scenarioId}</code><span>·</span>{label(view.type_status)}</p>
+          <div className="scenario-metadata">
+            <span>Scenario ID</span><code>{scenarioId}</code>
+            <button className="scenario-id-copy" type="button" onClick={copyScenarioId}
+                    aria-label={copiedId ? "Scenario ID copied" : "Copy scenario ID"}>
+              {copiedId ? "Copied" : <><CopyIcon />Copy</>}
+            </button>
+          </div>
         </div>
         {routed ? <button className="workspace-primary-action" onClick={onWorkspace} type="button">Open workspace <span aria-hidden="true">→</span></button> : null}
       </header>
 
       <Card title="Decision lifecycle">
-        <ol className="lifecycle-progress" aria-label={`Decision lifecycle, current state ${label(state.toLowerCase())}`}>
-          {PIPELINE.map((stage, index) => {
-            const status = stage === state ? "current" : currentIndex >= 0 && index < currentIndex ? "complete" : "upcoming";
-            return <li key={stage} className={`lifecycle-stage ${status}`}>
-              <span className="stage-marker">{status === "complete" ? "✓" : index + 1}</span>
-              <span className="stage-name">{label(stage.toLowerCase())}</span>
-            </li>;
-          })}
-          {!PIPELINE.includes(state) ? <li className="lifecycle-stage current special-stage">
-            <span className="stage-marker">•</span><span className="stage-name">{label(state.toLowerCase())}</span>
-          </li> : null}
-        </ol>
-        <p className="lifecycle-caption">Current status: <strong>{label(state.toLowerCase())}</strong>
-          <span className="muted"> · Scenario type {view.scenario_type ? label(view.scenario_type) : "not set"}</span>
+        <div className="lifecycle-scroll" tabIndex={0} aria-label="Horizontal decision lifecycle; scroll horizontally on smaller screens">
+          <ol className="lifecycle-progress" aria-label={`Decision lifecycle, current state ${label(state.toLowerCase())}`}>
+            {lifecycle.stages.map(({ label: stageLabel, status }, index) => (
+              <li key={stageLabel} className={`lifecycle-stage ${status}`}
+                  aria-current={status === "current" ? "step" : undefined}>
+                <span className="stage-marker" aria-hidden="true"><StageMarker status={status} index={index} /></span>
+                <span className="stage-name">{stageLabel}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+        <p className="lifecycle-caption"><span>Persisted state</span> <strong>{label(state.toLowerCase())}</strong>
+          <span className="muted"> · {view.scenario_type ? label(view.scenario_type) : "Scenario type not set"}</span>
         </p>
+        {lifecycle.outcome ? <p className="lifecycle-outcome" role="status">{lifecycle.outcome}</p> : null}
+        <LifecycleNextAction state={state} />
         {state === "COVERAGE_UNAVAILABLE" ? (
           <p className="warning">No registered analyzer covers this scenario. TRACE cannot assess it; withdraw it or change the input.</p>
         ) : null}
         <ErrorBanner error={error} />
+        <ErrorBanner error={auditError} />
       </Card>
 
       <Card title="Shipment at a glance">
@@ -103,17 +125,17 @@ export function StatusScreen({ scenarioId, onWorkspace }: { scenarioId: string; 
         </div> : <p className="muted">No shipment summary fields are available for this scenario.</p>}
       </Card>
 
-      {assumptionFacts.length ? <Card title="Operational assumptions">
-        <div className="assumptions-list">
-          {assumptionFacts.map(({ fact, title }) => <FactMetric key={fact.fact_id} fact={fact} title={title} compact />)}
-        </div>
-      </Card> : null}
+      <DataGaps data={view} assumptionFacts={assumptionFacts} />
+
+      {view.conflicts.length ? <p className="warning data-gaps-alert" role="alert">
+        Conflicting information is recorded for this scenario. Review it before relying on the recovery assessment.
+      </p> : null}
 
       {view.missing_inputs.length || view.questions.length ? (
         <Card title="A few details to complete the picture">
           <p className="clarification-guidance">Answer the follow-up prompts below. TRACE will validate each answer through the existing scenario workflow.</p>
           {view.missing_inputs.length ? (
-            <div className="clarification-missing"><span>Still needed</span>
+            <div className="clarification-missing"><span>Outstanding information</span>
               <ul>{view.missing_inputs.map((m) => <li key={m.input_name}><code>{m.input_name}</code></li>)}</ul>
             </div>
           ) : null}
@@ -151,12 +173,19 @@ export function StatusScreen({ scenarioId, onWorkspace }: { scenarioId: string; 
       </details>
 
       <Card title="Evidence">
-        <p className="muted">Evidence is never fetched automatically. Record what you have, then verify it.</p>
-        <textarea className="json" rows={10} value={evidenceText} onChange={(e) => setEvidenceText(e.target.value)} />
-        <button type="button" onClick={() => act(async () => {
-          const record = await api.addEvidence(scenarioId, JSON.parse(evidenceText));
-          setEvidence((list) => [...list, record]);
-        })}>Add evidence</button>
+        <p className="muted">Evidence is never fetched automatically. Add a source and claim for a planner to review.</p>
+        <details className="technical-details evidence-entry">
+          <summary><span><strong>Record evidence</strong><small>Enter a structured evidence record</small></span></summary>
+          <div className="evidence-entry-form">
+            <label htmlFor="evidence-json">Evidence record (JSON)</label>
+            <textarea id="evidence-json" className="json" rows={10} value={evidenceText}
+                      onChange={(e) => setEvidenceText(e.target.value)} />
+            <button type="button" onClick={() => act(async () => {
+              const record = await api.addEvidence(scenarioId, JSON.parse(evidenceText));
+              setEvidence((list) => [...list, record]);
+            })}>Add evidence</button>
+          </div>
+        </details>
         <ul>
           {evidence.map((record) => (
             <li key={record.evidence_id}>
@@ -184,12 +213,177 @@ export function StatusScreen({ scenarioId, onWorkspace }: { scenarioId: string; 
   );
 }
 
+function StageMarker({ status, index }: { status: "complete" | "current" | "upcoming"; index: number }) {
+  if (status === "complete") return <>✓</>;
+  if (status === "current") return <>•</>;
+  if (index === 5) return <BadgeCheckIcon />;
+  if (index === 6) return <PlayIcon />;
+  return <>{index + 1}</>;
+}
+
+function CopyIcon() {
+  return <svg className="scenario-copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <rect width="14" height="14" x="8" y="8" rx="2" />
+    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+  </svg>;
+}
+
+function BadgeCheckIcon() {
+  return <svg className="stage-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z" />
+    <path d="m9 12 2 2 4-4" />
+  </svg>;
+}
+
+function PlayIcon() {
+  return <svg className="stage-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <path d="M5 5a2 2 0 0 1 3.05-1.71l11.5 6.99a2 2 0 0 1 0 3.42l-11.5 6.99A2 2 0 0 1 5 19z" />
+  </svg>;
+}
+
+function LifecycleNextAction({ state }: { state: ScenarioView["decision"]["state"] }) {
+  let title = "Assessment in progress";
+  let message = "TRACE is recording the current decision state.";
+
+  switch (state) {
+    case "RECEIVED":
+      title = "Scenario received";
+      message = "Review any outstanding information below while TRACE checks scenario coverage.";
+      break;
+    case "NEEDS_CLARIFICATION":
+      title = "Planner action required";
+      message = "Provide the requested scenario details below so TRACE can continue the assessment.";
+      break;
+    case "COVERAGE_UNAVAILABLE":
+      title = "Assessment unavailable";
+      message = "No registered analyzer covers this scenario. No recovery recommendation was generated.";
+      break;
+    case "DETECTED":
+    case "ASSESSED":
+    case "OPTIONS_GENERATED":
+    case "COMPLIANCE_CHECKED":
+      title = "Assessment underway";
+      message = `TRACE is at ${label(state.toLowerCase())}. The displayed stage reflects the persisted decision state.`;
+      break;
+    case "PENDING_APPROVAL":
+      title = "Review recovery recommendation";
+      message = "An authorised approver must review and approve or request changes.";
+      break;
+    case "APPROVED":
+      title = "Approval recorded";
+      message = "Approval is recorded. A separate sandbox execution action is available to an approver.";
+      break;
+    case "EXECUTED_SIMULATED":
+      title = "Sandbox execution recorded";
+      message = "TRACE recorded the sandbox action. No live logistics transaction was issued.";
+      break;
+    case "REJECTED":
+      title = "Decision rejected";
+      message = "The rejection is recorded. No execution was initiated.";
+      break;
+    case "WITHDRAWN":
+      title = "Scenario withdrawn";
+      message = "The withdrawal is recorded and the workflow is closed.";
+      break;
+  }
+
+  return <div className={`lifecycle-next-action ${state === "PENDING_APPROVAL" ? "requires-action" : ""}`} role={state === "PENDING_APPROVAL" ? "status" : undefined}>
+    <span className="eyebrow">{state === "PENDING_APPROVAL" ? "ACTION REQUIRED" : "NEXT ACTION"}</span>
+    <div><strong>{title}</strong><p>{message}</p></div>
+  </div>;
+}
+
+function DataGaps({ data, assumptionFacts }: { data: ScenarioView; assumptionFacts: { fact: Fact; title: string }[] }) {
+  const missing = data.missing_inputs;
+  const derived = data.facts.filter((fact) => fact.basis === "derived");
+  const unverified = data.facts.filter((fact) => fact.basis === "unverified_evidence");
+  const unavailable = data.facts.filter((fact) => fact.basis === "unknown");
+  const count = missing.length + derived.length + unverified.length + unavailable.length + data.conflicts.length
+    + assumptionFacts.length + data.questions.length;
+
+  return <details className="data-gaps">
+    <summary><span><strong>Data Gaps &amp; Assumptions</strong><small>Missing, derived, unverified or conflicting information</small></span>
+      <span className="data-gaps-count" aria-label={`${count} recorded items`}>{count}</span></summary>
+    <div className="data-gaps-content">
+      {missing.length ? <DataGapGroup title="Missing information" count={missing.length}>
+        <ul className="data-gaps-list">{missing.map((item) => <li key={item.input_name}>
+          <strong>{label(item.input_name)}</strong><span>{item.reason}</span>
+        </li>)}</ul>
+      </DataGapGroup> : null}
+      {derived.length ? <DataGapGroup title="Derived values" count={derived.length}>
+        <FactGapList facts={derived} />
+      </DataGapGroup> : null}
+      {unverified.length ? <DataGapGroup title="Requires verification" count={unverified.length}>
+        <FactGapList facts={unverified} />
+      </DataGapGroup> : null}
+      {unavailable.length ? <DataGapGroup title="Not available" count={unavailable.length}>
+        <FactGapList facts={unavailable} />
+      </DataGapGroup> : null}
+      {data.conflicts.length ? <DataGapGroup title="Conflicting information" count={data.conflicts.length}>
+        <ul className="data-gaps-list">{data.conflicts.map((item) => <li key={item.conflict_id}>
+          <strong>{label(item.input_name)}</strong>
+          <span>{item.values.map((entry) => `${formatRaw(entry.value)} · ${entry.basis.replace(/_/g, " ")}`).join(" / ")}</span>
+        </li>)}</ul>
+      </DataGapGroup> : null}
+      {assumptionFacts.length ? <DataGapGroup title="Assumptions" count={assumptionFacts.length}>
+        <div className="data-gaps-facts">{assumptionFacts.map(({ fact, title }) => <FactMetric key={fact.fact_id} fact={fact} title={title} compact />)}</div>
+      </DataGapGroup> : null}
+      {data.questions.length ? <DataGapGroup title="Additional planner requirements" count={data.questions.length}>
+        <ul className="data-gaps-list">{data.questions.map((question) => <li key={question.question_id}>
+          <strong>{question.prompt}</strong><span>{question.reason}</span>
+        </li>)}</ul>
+      </DataGapGroup> : null}
+      {count === 0 ? <p className="muted small">No gaps, unverified values, conflicts or additional planner requirements are recorded.</p> : null}
+    </div>
+  </details>;
+}
+
+function DataGapGroup({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  return <section className="data-gaps-group"><h3>{title}<span>{count}</span></h3>{children}</section>;
+}
+
+function FactGapList({ facts }: { facts: Fact[] }) {
+  return <ul className="data-gaps-list">{facts.map((fact) => <li key={fact.fact_id}>
+    <strong>{label(fact.name)}</strong>
+    <span>{formatRaw(fact.value, fact.unit)} · {fact.source.replace(/_/g, " ")}</span>
+  </li>)}</ul>;
+}
+
 function FactMetric({ fact, title, compact = false }: { fact: Fact; title: string; compact?: boolean }) {
   return <div className={compact ? "fact-metric fact-metric-compact" : "fact-metric"}>
     <span className="fact-metric-title">{title}</span>
     <strong className="fact-metric-value">{formatRaw(fact.value, fact.unit)}</strong>
-    <span className="fact-provenance"><BasisLabel basis={fact.basis} /><span>{label(fact.source)}</span></span>
+    <span className="fact-provenance">{factProvenance(fact)}</span>
   </div>;
+}
+
+function factProvenance(fact: Fact): string {
+  if (fact.basis === "user_provided" && fact.source === "user_input") return "Source: Planner-provided";
+  if (fact.basis === "verified_evidence") return "Source: Verified evidence";
+  if (fact.basis === "unverified_evidence") return "Source: Evidence requiring verification";
+  if (fact.basis === "assumption") return fact.source === "user_input" ? "Source: Planner assumption" : `Source: ${sourceCaption(fact.source)} · Assumption`;
+  if (fact.basis === "simulated") return "Source: Prepared data";
+  if (fact.basis === "derived") {
+    if (fact.source === "trace_workflow") return "Source: TRACE assessment";
+    if (fact.source === "user_input") return "Source: Derived from planner input";
+    if (fact.source === "simulated") return "Source: Derived from prepared data";
+    return `Source: ${sourceCaption(fact.source)} · Derived`;
+  }
+  if (fact.basis === "unknown") return "Source: Not available";
+  return `Source: ${sourceCaption(fact.source)}`;
+}
+
+function sourceCaption(source: Source): string {
+  switch (source) {
+    case "user_input": return "Planner input";
+    case "simulated": return "Prepared data";
+    case "sap_hana_cloud": return "SAP HANA Cloud";
+    case "sap_genai_hub": return "SAP Generative AI Hub";
+    case "trace_workflow": return "TRACE assessment";
+  }
 }
 
 type CandidateRecord = Record<string, unknown>;
@@ -270,7 +464,7 @@ function renderCandidateValue(value: unknown, format?: "day", suffix?: string): 
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (Array.isArray(value)) return value.length ? JSON.stringify(value) : "None";
   if (isRecord(value)) return JSON.stringify(value);
-  if (typeof value === "string" && value.toLowerCase() === "unknown") return "Unknown";
+  if (typeof value === "string" && value.toLowerCase() === "unknown") return "Not available";
   if (format === "day" && (typeof value === "number" || typeof value === "string")) return `Day ${String(value)}`;
   return `${String(value)}${suffix ? ` ${suffix}` : ""}`;
 }

@@ -10,8 +10,8 @@ export function BasisLabel({ basis }: { basis: Basis }) {
   return <span className={`basis basis-${basis}`}>{BASIS_TEXT[basis]}</span>;
 }
 
-export function SimulatedBadge({ show }: { show: boolean }) {
-  return show ? <span className="badge badge-simulated" title="Some displayed data is simulated">SIMULATED DATA</span> : null;
+export function SandboxBadge() {
+  return <span className="sandbox-badge" title="Prepared demonstration data; no live logistics transactions">SANDBOX ENVIRONMENT</span>;
 }
 
 export function ErrorBanner({ error }: { error: unknown }) {
@@ -32,8 +32,9 @@ export function Loading({ what }: { what: string }) {
 export function Disclaimer() {
   return (
     <p className="disclaimer">
-      Demo authentication, not production security. Estimates come from a simulated network unless marked
-      user-provided or evidence-based. The GDP rules are an illustrative demo rule pack, not validated regulatory logic.
+      This workspace uses prepared demonstration data. Approvals and execution are recorded in the sandbox; no live logistics
+      transactions are issued. Demo authentication is not production security. The GDP rules are illustrative, not validated
+      regulatory logic.
     </p>
   );
 }
@@ -45,7 +46,7 @@ export function Value({ value, onWhy, duration }: {
   if (!value) return <span className="muted">—</span>;
   return (
     <span className="value">
-      <span>{formatValue(value, { duration })}</span> <BasisLabel basis={value.basis} />
+      <span>{formatValue(value, { duration })}</span> {value.basis !== "unknown" ? <BasisLabel basis={value.basis} /> : null}
       {value.trace_id && onWhy ? (
         <button className="link" onClick={() => onWhy(value.trace_id as string)} type="button">Why?</button>
       ) : null}

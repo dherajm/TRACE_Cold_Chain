@@ -9,8 +9,8 @@ const traced = (fields: Partial<TracedValue>): TracedValue => ({
 });
 
 describe("formatValue (FR-DOS-03, FR-UI-07)", () => {
-  it("shows Unknown for an unknown value, never a number", () => {
-    expect(formatValue(traced({ basis: "unknown", value: null, unknown_reason: "closure duration unknown" }))).toBe("Unknown");
+  it("shows Not available for an unknown value, never a number", () => {
+    expect(formatValue(traced({ basis: "unknown", value: null, unknown_reason: "closure duration unknown" }))).toBe("Not available");
   });
   it("shows the null meaning of a null value", () => {
     expect(formatValue(traced({ null_meaning: "does_not_occur" }))).toBe("None in horizon");
@@ -32,7 +32,7 @@ describe("formatValue (FR-DOS-03, FR-UI-07)", () => {
 
 describe("formatRaw", () => {
   it("formats input values", () => {
-    expect(formatRaw("unknown")).toBe("Unknown");
+    expect(formatRaw("unknown")).toBe("Not available");
     expect(formatRaw(12, "day")).toBe("Day 12");
     expect(formatRaw(420, "inventory_units_per_day")).toBe("420 units/day");
     expect(formatMoney({ amount_minor: 5, currency: "USD" })).toBe("USD 0.05");
