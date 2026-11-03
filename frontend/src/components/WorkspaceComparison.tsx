@@ -22,7 +22,7 @@ function orderedIds(view: ComparisonView, names: Record<string, string>): string
 
 function metricValue(impact: Impact | undefined, key: InventoryMetric): string {
   if (!impact) return "—";
-  if ("status" in impact) return `Unknown · ${impact.reason}`;
+  if ("status" in impact) return `Not available · ${impact.reason}`;
   const value: TracedValue | boolean = (() => {
     switch (key) {
       case "stockout": return impact.stockout_day;

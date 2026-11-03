@@ -112,7 +112,6 @@ export function DossierPresentation({
   const rationale = readString(recommendationSection?.content.rationale);
   const scenarioType = readString(factsSection?.content.scenario_type);
   const scenarioSubtype = readString(factsSection?.content.scenario_subtype);
-  const simulatedNotice = readString(assumptionsSection?.content.simulated_data_notice);
   const dossierVersion = dossier?.dossier_version ?? decision.current_dossier_version;
   const selectedCandidate = candidate || recommendedId || "";
   const approvalActionsAllowed = canRejectOrExecute(role, decision);
@@ -129,7 +128,7 @@ export function DossierPresentation({
           <p className="muted">A concise view of the disruption, recommended recovery and approval record.</p>
           <div className="dossier-header-meta">
           <span><small>Decision / scenario</small><strong>{decision.decision_id}</strong></span>
-            <span><small>Status</small><strong className={`decision-state state-${decision.state.toLowerCase()}`}>{decision.state.replace(/_/g, " ")}</strong></span>
+            <span><small>Status</small><strong className={`decision-state state-${decision.state.toLowerCase()}`}>{decision.state === "EXECUTED_SIMULATED" ? "SANDBOX EXECUTION" : decision.state.replace(/_/g, " ")}</strong></span>
             <span className="dossier-version-meta"><small>Dossier version</small><code title={dossierVersion ?? "Not available"}>{dossierVersion ?? "Not available"}</code></span>
           </div>
         </div>
@@ -222,7 +221,6 @@ export function DossierPresentation({
           </div> : null}
           {factsSection ? <FactGroups section={factsSection} assumptionsSection={assumptionsSection} />
             : <p className="muted">Disruption facts are not available in this dossier.</p>}
-          {simulatedNotice ? <p className="dossier-simulated-notice">{simulatedNotice}</p> : null}
         </Card>
 
         <section className="card dossier-appendix">
@@ -501,14 +499,14 @@ function ApprovalPanel({ decision, dossier, role, selectedCandidate, comment, re
   const pending = decision.state === "PENDING_APPROVAL";
   const recorded = decision.approval;
   const approvableCandidates = dossier?.approvable_candidate_ids ?? [];
-  const currentApprovalState = decision.state === "EXECUTED_SIMULATED" && recorded ? "Approved · executed"
+  const currentApprovalState = decision.state === "EXECUTED_SIMULATED" && recorded ? "Approved · sandbox execution"
     : decision.state === "APPROVED" && recorded ? "Approved"
       : pending ? "Awaiting approver" : decision.state.replace(/_/g, " ");
 
   return <section className="card dossier-approval-card" aria-labelledby="dossier-approval-title">
     <header className="card-head dossier-approval-heading">
       <div><p className="eyebrow">HUMAN REVIEW</p><h2 id="dossier-approval-title">Human approval</h2>
-        <p className="muted small">Approval and simulated execution are separate recorded actions.</p></div>
+        <p className="muted small">Approval and sandbox execution are separate recorded actions.</p></div>
       <span className={`dossier-approval-state ${pending ? "is-pending" : recorded ? "is-recorded" : ""}`}>{currentApprovalState}</span>
     </header>
     <div className="dossier-approval-context">
@@ -524,8 +522,8 @@ function ApprovalPanel({ decision, dossier, role, selectedCandidate, comment, re
       Rejection recorded · audit entry #{decision.rejection.audit_id}
     </div> : null}
     {decision.execution ? <div className="dossier-recorded-execution" role="status">
-      <strong>Simulated execution recorded</strong>
-      <span>By {decision.execution.executed_by} · {decision.execution.executed_at} · {decision.execution.source.toUpperCase()}</span>
+      <strong>Sandbox execution recorded</strong>
+      <span>By {decision.execution.executed_by} · {decision.execution.executed_at} · Sandbox</span>
     </div> : null}
 
     {pending && role === "approver" ? <div className="dossier-approval-form">
@@ -552,8 +550,8 @@ function ApprovalPanel({ decision, dossier, role, selectedCandidate, comment, re
     {pending && role !== "approver" ? <p className="dossier-role-notice" role="status">An approver must review this decision. Approval controls are available to the approver role.</p> : null}
     {acknowledgements.length ? <div className="dossier-acknowledgements"><strong>Required acknowledgements</strong><ul>{acknowledgements.map((item) => <li key={item}>{item}</li>)}</ul></div> : null}
     {actionsAllowed.execute ? <div className="dossier-execution-action">
-      <div><strong>Ready for simulated execution</strong><p>Approval is recorded. Execution remains a separate action.</p></div>
-      <button type="button" onClick={onExecute}>Execute (simulated)</button>
+      <div><strong>Ready for sandbox execution</strong><p>Approval is recorded. Execution remains a separate action.</p></div>
+      <button type="button" onClick={onExecute}>Run sandbox execution</button>
     </div> : null}
   </section>;
 }
@@ -575,7 +573,7 @@ function ClaimList({ claims }: { claims: MaterialClaim[] }) {
   return <ul className="dossier-claim-list">{claims.map((claim) => {
     const failed = claim.text.includes(" fails ") || claim.text.includes("not compliant");
     return <li className={failed ? "is-failed" : ""} key={claim.claim_id}>
-      <p>{claim.text}</p>
+      <p>{claim.text.replace(/\bunknown\b/gi, "not available")}</p>
       <ProvenanceLabels basis={claim.basis} source={claim.source} />
       <ClaimLineage claim={claim} />
     </li>;
@@ -646,7 +644,7 @@ function eligibilityClass(eligible: boolean | null): string {
 }
 
 function eligibilityText(eligible: boolean | null): string {
-  return eligible === true ? "Eligible" : eligible === false ? "Not compliant" : "Not evaluated";
+  return eligible === true ? "Eligible" : eligible === false ? "Not eligible" : "Not evaluated";
 }
 
 function readBasis(value: unknown): Basis | null {

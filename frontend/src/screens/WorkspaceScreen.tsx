@@ -106,7 +106,6 @@ export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: strin
 
   if (!workspace) return <><ErrorBanner error={error} /><p className="muted">Loading workspace…</p></>;
   const facts = run?.effective_input_snapshot.facts ?? [];
-  const safety = facts.find((f) => f.name === "safety_stock")?.value;
   const isDecision = selected === workspace.workspace.decision_variant_id;
   const selectedName = variant?.name ?? "Select a variant";
   const variantState = variant?.is_baseline ? (isDecision ? "Decision baseline" : "Baseline")
@@ -188,7 +187,7 @@ export function WorkspaceScreen({ workspaceId, onDossier }: { workspaceId: strin
           {!run ? <p className="muted">Edit or reset this variant to run it.</p> : (
             <div className={pending ? "stale" : ""}>
               <RecoveryOptions run={run} onWhy={(id) => setWhy(run.trace.find((t) => t.trace_id === id) ?? null)} />
-              <InventoryRisk run={run} safetyStock={typeof safety === "number" ? safety : null}
+              <InventoryRisk run={run} facts={facts}
                              onWhy={(id) => setWhy(run.trace.find((t) => t.trace_id === id) ?? null)} />
               <ComplianceResults run={run} />
             </div>
@@ -235,7 +234,7 @@ function Controls({ controls, facts, locked, onApply }: {
       {controls.map((control) => (
         <fieldset key={control.control_id} disabled={!control.enabled || locked} className="control">
           <legend>{control.label}</legend>
-          {!control.enabled ? <p className="muted small">{control.disabled_reason}</p> : (
+          {!control.enabled ? <p className="muted small">{disabledControlMessage(control)}</p> : (
             <>
               {control.sets.filter((name, i, all) => all.indexOf(name) === i).map((name) => (
                 <label key={name} className="field">
@@ -263,4 +262,10 @@ function Controls({ controls, facts, locked, onApply }: {
       ))}
     </Card>
   );
+}
+
+function disabledControlMessage(control: EvaluatedControl): string {
+  if (control.mvp_status === "deferred") return "Not available in this assessment.";
+  if (control.mvp_status === "unsupported") return "This input is not supported in this workflow.";
+  return control.disabled_reason ?? "This control is not available in this assessment.";
 }

@@ -4,8 +4,7 @@
 
 import { useEffect, useState } from "react";
 
-import { Disclaimer, SimulatedBadge } from "./components/common";
-import { showsSimulatedBadge, sourcesIn } from "./lib/rules";
+import { Disclaimer, SandboxBadge } from "./components/common";
 import { AuditScreen } from "./screens/AuditScreen";
 import { DossierScreen } from "./screens/DossierScreen";
 import { IntakeScreen } from "./screens/IntakeScreen";
@@ -22,18 +21,12 @@ function Dashboard() {
   const [decisionId, setDecisionId] = useState<string | null>(null);
   const [opened, setOpened] = useState<string[]>([]);
   const [routed, setRouted] = useState(false);
-  const [simulated, setSimulated] = useState(false);
 
   useEffect(() => {
     if (!decisionId || !session) return;
-    // The badge reflects the records on screen: the scenario's facts and the decision's current run (FR-UI-14).
-    (async () => {
-      const scenario = await api.getScenario(decisionId);
-      setRouted(scenario.decision.workspace_id !== null);
-      const run = scenario.decision.current_run_id ? await api.run(scenario.decision.current_run_id) : null;
-      setSimulated(showsSimulatedBadge([...sourcesIn(scenario.facts), ...sourcesIn(run?.outputs ?? null)]));
-    })().catch(() => setSimulated(false));
-  }, [api, decisionId, session, view]);
+    api.getScenario(decisionId).then((scenario) => setRouted(scenario.decision.workspace_id !== null))
+      .catch(() => setRouted(false));
+  }, [api, decisionId, session]);
 
   if (!session) return <LoginScreen />;
 
@@ -66,13 +59,13 @@ function Dashboard() {
             {opened.map((id) => <option key={id} value={id}>{id}</option>)}
           </select>
         ) : null}
-        <SimulatedBadge show={simulated} />
+        <SandboxBadge />
         <span className="user">{session.user_id} · {session.role} <span className="muted small">(demo auth)</span></span>
         <button type="button" className="secondary" onClick={() => { api.logout().catch(() => undefined); signOut(); }}>Sign out</button>
       </header>
       <main>
         {view === "intake" ? <IntakeScreen onSubmitted={open} /> : null}
-        {view === "status" && decisionId ? <StatusScreen scenarioId={decisionId} onWorkspace={() => setView("workspace")} /> : null}
+        {view === "status" && decisionId ? <StatusScreen key={decisionId} scenarioId={decisionId} onWorkspace={() => setView("workspace")} /> : null}
         {view === "workspace" && decisionId ? <WorkspaceScreen workspaceId={decisionId} onDossier={() => setView("dossier")} /> : null}
         {view === "dossier" && decisionId ? <DossierScreen decisionId={decisionId} onAudit={() => setView("audit")} /> : null}
         {view === "audit" && decisionId ? <AuditScreen decisionId={decisionId} /> : null}
