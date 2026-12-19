@@ -113,7 +113,7 @@ def test_secret_patterns_detect_examples() -> None:
 
 def test_repository_files_contain_no_credentials() -> None:
     files = _repository_files()
-    assert any(path.name == "CLAUDE.md" for path in files)
+    assert any(path.name == "README.md" for path in files)
     findings = []
     for path in files:
         try:

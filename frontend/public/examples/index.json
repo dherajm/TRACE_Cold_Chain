@@ -1,10 +1,10 @@
 [
   {
     "file": "insulin.json",
-    "title": "Delayed insulin shipment (spec \u00a711.1)"
+    "title": "Delayed insulin shipment"
   },
   {
     "file": "tf1.json",
-    "title": "Route closure with mode alternatives, TF-1 (spec \u00a711.2)"
+    "title": "Route closure with mode alternatives (TF-1)"
   }
 ]
